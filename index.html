@@ -80,6 +80,8 @@
         <label class="field"><span>配信時間</span><input id="fTime" type="time"></label>
         <label class="field"><span>配信場所</span><select id="fMedia"></select></label>
       </div>
+      <label class="field" id="fChannelWrap" hidden><span>局（TV放送）</span><input id="fChannel" type="text" list="channelList" autocomplete="off" placeholder="選択、または直接入力"></label>
+      <datalist id="channelList"><option value="NHK総合"><option value="NHK Eテレ"><option value="日本テレビ"><option value="テレビ朝日"><option value="TBS"><option value="テレビ東京"><option value="フジテレビ"><option value="MBS"><option value="ABC"><option value="読売テレビ"><option value="関西テレビ"><option value="テレビ大阪"><option value="東海テレビ"><option value="CBC"><option value="中京テレビ"><option value="メ～テレ"><option value="TOKYO MX"><option value="tvk"><option value="テレ玉"><option value="チバテレ"><option value="BS11"><option value="BS日テレ"><option value="BS朝日"><option value="BS-TBS"><option value="BSフジ"><option value="AT-X"></datalist>
       <label class="field" id="fMediaManualWrap" hidden><span>配信場所の名前（手動入力）</span><input id="fMediaManual" type="text" autocomplete="off" placeholder="例: U-NEXT"></label>
       <label class="field"><span>視聴済み話数</span><input id="fWatched" type="number" inputmode="numeric" min="0" value="0"></label>
 

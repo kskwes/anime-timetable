@@ -12,6 +12,7 @@ const PALETTE = ['#ef4444', '#22c55e', '#3b82f6', '#a855f7', '#f59e0b', '#ec4899
 const MEDIA_VER = 2;
 const OLD_DEFAULT_MEDIA_IDS = ['m_danime', 'm_abema', 'm_tver', 'm_netflix'];
 const MANUAL = '__manual__';
+const TV_ID = 'm_tv';
 const DEFAULT_MEDIA = [
   { id: 'm_prime', name: 'Amazon Prime Video', color: '#00a8e1' },
   { id: 'm_dmmtv', name: 'DMM TV', color: '#ff2d6f' },
@@ -73,6 +74,7 @@ function normalize(s) {
     airDate: String(a.airDate || ''),
     airTime: String(a.airTime || ''),
     mediaId: mediaIds.has(a.mediaId) ? a.mediaId : '',
+    channel: String(a.channel || ''),
     watched: Math.max(0, parseInt(a.watched) || 0),
     schedule: a.schedule && Number.isInteger(a.schedule.day) && a.schedule.day >= 0 && a.schedule.day <= 6
       ? { day: a.schedule.day, time: String(a.schedule.time || '') } : null,
@@ -144,8 +146,10 @@ function titleHtml(a) {
   const u = safeUrl(a.url);
   return u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(a.title)}</a>` : esc(a.title);
 }
-function chipHtml(m) {
-  return m ? `<span class="chip" style="--c:${m.color}">${esc(m.name)}</span>` : '';
+function chipHtml(m, channel) {
+  if (!m) return '';
+  const ch = m.id === TV_ID && channel ? `（${channel}）` : '';
+  return `<span class="chip" style="--c:${m.color}">${esc(m.name + ch)}</span>`;
 }
 function updateCounts(id) {
   const a = animeById(id); if (!a) return;
@@ -185,7 +189,7 @@ function listItemHtml(a) {
       <span class="badge" data-s="${a.status}" title="${STATUS_LABEL[a.status]}">${a.status}</span>
       <div class="card-title">${titleHtml(a)}</div>
     </div>
-    <div class="card-meta"><span>${air}</span>${chipHtml(m)}</div>
+    <div class="card-meta"><span>${air}</span>${chipHtml(m, a.channel)}</div>
     <div class="card-bottom">
       ${counterHtml(a)}
       <div class="card-actions">
@@ -215,7 +219,7 @@ function slotHtml(a) {
     <div class="slot-time">${esc(a.schedule.time || '--:--')}</div>
     <div class="slot-body">
       <div class="slot-title">${titleHtml(a)}</div>
-      <div class="slot-sub">${chipHtml(m) || '<span class="chip" style="--c:#9ca3af">配信場所未設定</span>'}</div>
+      <div class="slot-sub">${chipHtml(m, a.channel) || '<span class="chip" style="--c:#9ca3af">配信場所未設定</span>'}</div>
     </div>
     ${counterHtml(a)}
   </div>`;
@@ -234,7 +238,7 @@ function renderTimetable() {
     .sort((a, b) => (a.schedule.time || '99:99').localeCompare(b.schedule.time || '99:99') || a.title.localeCompare(b.title, 'ja')));
   $('#dayTabs').innerHTML = DAYS.map((n, d) =>
     `<button type="button" class="day-tab${d === todayIdx() ? ' today' : ''}" data-day="${d}">${n}${byDay[d].length ? `<i>${byDay[d].length}</i>` : ''}</button>`).join('');
-  $('#legend').innerHTML = state.media.map(chipHtml).join('');
+  $('#legend').innerHTML = state.media.map(m => chipHtml(m)).join('');
   $('#dayPager').innerHTML = byDay.map((list, d) =>
     `<div class="day-pane" data-day="${d}">
       <h3 class="pane-title">${DAYS[d]}曜日${d === todayIdx() ? '<span class="today-mark">今日</span>' : ''}</h3>
@@ -271,6 +275,9 @@ function fillMediaSelect(selectedId) {
   $('#fMediaManualWrap').hidden = true;
   $('#fMediaManual').value = '';
 }
+function updateChannelField() {
+  $('#fChannelWrap').hidden = $('#fMedia').value !== TV_ID;
+}
 function updateWeekdayField() {
   const w = weekdayIdx($('#fDate').value);
   $('#fWeekday').value = w === null ? '—' : DAYS[w] + '曜日';
@@ -297,6 +304,8 @@ function openAnimeSheet(id) {
   $('#fTime').value = a ? a.airTime : '';
   $('#fWatched').value = a ? a.watched : 0;
   fillMediaSelect(a ? a.mediaId : '');
+  $('#fChannel').value = a ? a.channel : '';
+  updateChannelField();
   updateWeekdayField();
   openSheet('animeSheet');
 }
@@ -397,6 +406,7 @@ function saveAnimeForm(e) {
     if (!m) { m = { id: uid(), name, color: PALETTE[state.media.length % PALETTE.length] }; state.media.push(m); }
     data.mediaId = m.id;
   }
+  data.channel = data.mediaId === TV_ID ? $('#fChannel').value.trim() : '';
   if (editingId) {
     const a = animeById(editingId); if (!a) return;
     Object.assign(a, data);
@@ -420,7 +430,7 @@ function openScheduleSheet(id) {
   $('#schedTime').value = a.schedule ? a.schedule.time : a.airTime;
   const m = mediaOf(a.mediaId);
   $('#schedMedia').innerHTML = m
-    ? `配信場所: ${chipHtml(m)}（時間割りでこの色になります）`
+    ? `配信場所: ${chipHtml(m, a.channel)}（時間割りでこの色になります）`
     : '配信場所が未設定です。編集で設定すると色分けされます。';
   $('#schedRemove').hidden = !a.schedule;
   openSheet('scheduleSheet');
@@ -628,6 +638,7 @@ function bindEvents() {
   $('#fMedia').addEventListener('change', () => {
     const on = $('#fMedia').value === MANUAL;
     $('#fMediaManualWrap').hidden = !on;
+    updateChannelField();
     if (on) $('#fMediaManual').focus();
   });
   $('#searchBtn').addEventListener('click', doSearch);
