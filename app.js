@@ -561,15 +561,26 @@ async function importData(e) {
     toast('読み込めませんでした（ファイル形式が違います）');
   }
 }
-function deleteSeasonData() {
-  const { year, season } = state.current;
-  const n = animeInCurrent().length;
+function renderSeasonList() {
+  $('#seasonRows').innerHTML = allSeasons().map(s => {
+    const n = state.anime.filter(a => a.year === s.year && a.season === s.season).length;
+    const cur = s.year === state.current.year && s.season === state.current.season;
+    return `<div class="media-row" data-sk="${seasonKey(s.year, s.season)}">
+      <span class="season-name">${esc(seasonLabel(s.year, s.season))}${cur ? '（表示中）' : ''}<small>${n}件</small></span>
+      <button type="button" class="cbtn danger-text" data-sdel>削除</button>
+    </div>`;
+  }).join('');
+}
+function deleteSeason(year, season) {
+  const n = state.anime.filter(a => a.year === year && a.season === season).length;
   if (!confirm(`${seasonLabel(year, season)}の記録（${n}件）をすべて削除します。元に戻せません。よろしいですか？`)) return;
   state.anime = state.anime.filter(a => !(a.year === year && a.season === season));
   state.seasons = state.seasons.filter(k => k !== seasonKey(year, season));
-  const rest = allSeasons().filter(s => !(s.year === year && s.season === season));
-  state.current = rest[0] ? { year: rest[0].year, season: rest[0].season } : currentSeasonNow();
-  save(); closeSheets(); render();
+  if (state.current.year === year && state.current.season === season) {
+    const rest = allSeasons().filter(s => !(s.year === year && s.season === season));
+    state.current = rest[0] ? { year: rest[0].year, season: rest[0].season } : currentSeasonNow();
+  }
+  save(); render(); renderSeasonList();
   toast('削除しました');
 }
 
@@ -667,7 +678,12 @@ function bindEvents() {
   $('#exportBtn').addEventListener('click', exportData);
   $('#importBtn').addEventListener('click', () => $('#importFile').click());
   $('#importFile').addEventListener('change', importData);
-  $('#deleteSeasonBtn').addEventListener('click', deleteSeasonData);
+  $('#manageSeasonBtn').addEventListener('click', () => { renderSeasonList(); openSheet('seasonListSheet'); });
+  $('#seasonRows').addEventListener('click', e => {
+    const b = e.target.closest('[data-sdel]'); if (!b) return;
+    const [y, sn] = b.closest('[data-sk]').dataset.sk.split('-');
+    deleteSeason(+y, sn);
+  });
 }
 
 /* ========== 初期化 ========== */

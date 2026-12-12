@@ -130,3 +130,6 @@ input[readonly]{background:#f6f7fa;color:var(--sub)}
 .media-add{display:flex;gap:8px;margin-top:14px}
 
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + var(--safe-b));z-index:50;background:rgba(31,36,48,.92);color:#fff;padding:10px 16px;border-radius:999px;font-size:13px;max-width:90vw;text-align:center}
+
+.season-name{flex:1;font-weight:600}
+.season-name small{display:block;color:var(--sub);font-weight:400;font-size:12px}

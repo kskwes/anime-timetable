@@ -118,6 +118,15 @@
   </div>
 </section>
 
+<!-- クールの管理 -->
+<section id="seasonListSheet" class="sheet" hidden>
+  <div class="sheet-head"><h2>クールの管理</h2><button type="button" class="icon-btn" data-close aria-label="閉じる">✕</button></div>
+  <div class="sheet-body">
+    <p class="hint">削除すると、そのクールに登録したアニメと時間割りの記録がすべて消えます。元に戻せません。</p>
+    <div id="seasonRows"></div>
+  </div>
+</section>
+
 <!-- 配信場所 -->
 <section id="mediaSheet" class="sheet" hidden>
   <div class="sheet-head"><h2>配信場所の管理</h2><button type="button" class="icon-btn" data-close aria-label="閉じる">✕</button></div>
@@ -145,7 +154,7 @@
     <p id="lastExport" class="hint"></p>
 
     <h3 class="sub-h">クールのデータ</h3>
-    <button id="deleteSeasonBtn" type="button" class="btn block danger">表示中のクールの記録をすべて削除</button>
+    <button id="manageSeasonBtn" type="button" class="btn block">クールの管理（削除）</button>
   </div>
 </section>
 
