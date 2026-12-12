@@ -81,6 +81,7 @@ function normalize(s) {
     status: STATUSES.includes(a.status) ? a.status : '○',
     airDate: String(a.airDate || ''),
     airTime: String(a.airTime || ''),
+    aniId: parseInt(a.aniId) || 0,
     watched: Math.max(0, parseInt(a.watched) || 0),
     schedule: normSchedule(a, mediaIds),
   }));
@@ -271,6 +272,7 @@ function setView(v) {
 
 /* ========== 登録・編集シート ========== */
 let editingId = null;
+let pendingAniId = 0;
 let searchResultsData = [];
 
 function fillSchedMediaSelect(selectedId) {
@@ -294,6 +296,7 @@ function setStatusRadio(v) {
 }
 function openAnimeSheet(id) {
   editingId = id || null;
+  pendingAniId = 0;
   const a = id ? animeById(id) : null;
   $('#animeSheetTitle').textContent = a ? 'アニメを編集' : 'アニメを登録';
   $('#searchBox').hidden = !!a;
@@ -356,7 +359,7 @@ function parseAniResult(m) {
   }
   const links = Array.isArray(m.externalLinks) ? m.externalLinks : [];
   const official = links.find(l => l && /^official\s*site$/i.test(l.site || '') && safeUrl(l.url));
-  return { title, url: official ? official.url : '', date, time, year, season, format: m.format || '' };
+  return { id: m.id, title, url: official ? official.url : '', date, time, year, season, format: m.format || '' };
 }
 async function doSearch() {
   const q = $('#searchInput').value.trim();
@@ -378,6 +381,7 @@ async function doSearch() {
 }
 function applySearchResult(i) {
   const r = searchResultsData[i]; if (!r) return;
+  pendingAniId = r.id || 0;
   $('#fTitle').value = r.title;
   $('#fUrl').value = r.url; // 公式サイトのみ。無い場合は空にする
   if (r.date) $('#fDate').value = r.date;
@@ -404,6 +408,7 @@ function saveAnimeForm(e) {
   };
   if (!data.title || !data.year) return;
   if (data.url && !safeUrl(data.url)) { toast('URLは http:// か https:// で始めてください'); return; }
+  if (pendingAniId) data.aniId = pendingAniId;
   if (editingId) {
     const a = animeById(editingId); if (!a) return;
     Object.assign(a, data);
@@ -414,6 +419,243 @@ function saveAnimeForm(e) {
   state.current = { year: data.year, season: data.season };
   save(); closeSheets(); render();
   toast('保存しました');
+}
+
+/* ========== 作品ピッカー（クールの一覧から選ぶ） ========== */
+const SEASON_CACHE_KEY = 'animeTimetable.seasonCache.v1';
+const ANI_SEASON = { '冬': 'WINTER', '春': 'SPRING', '夏': 'SUMMER', '秋': 'FALL' };
+const FORMAT_LABEL = { TV: 'TV', TV_SHORT: 'TVショート', ONA: '配信', MOVIE: '映画', OVA: 'OVA', SPECIAL: '特別編', MUSIC: '音楽' };
+const pick = { items: [], selected: new Set(), loading: false };
+const carry = { selected: new Set() };
+
+function readCache() {
+  try { return JSON.parse(localStorage.getItem(SEASON_CACHE_KEY)) || {}; } catch (e) { return {}; }
+}
+function writeCache(c) {
+  try {
+    const keys = Object.keys(c).sort((a, b) => (c[b].fetchedAt || 0) - (c[a].fetchedAt || 0));
+    keys.slice(6).forEach(k => { delete c[k]; });
+    localStorage.setItem(SEASON_CACHE_KEY, JSON.stringify(c));
+  } catch (e) { /* 容量不足などは無視（毎回取得するだけ） */ }
+}
+const foldText = s => String(s || '').normalize('NFKC').toLowerCase()
+  .replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+const isTvFormat = f => f === 'TV' || f === 'TV_SHORT';
+
+async function anilistPage(query, variables) {
+  const res = await fetch('https://graphql.anilist.co', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+    body: JSON.stringify({ query, variables }),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json || json.errors) { const err = new Error('anilist ' + res.status); err.status = res.status; throw err; }
+  return json.data.Page;
+}
+function parseSeasonItem(m) {
+  const r = parseAniResult(m);
+  const t = m.title || {};
+  return {
+    id: m.id, title: r.title, url: r.url, date: r.date, time: r.time, format: r.format,
+    alt: [t.native, t.romaji, t.english].filter(Boolean).join(' '),
+  };
+}
+async function fetchSeasonList(year, season, onProgress) {
+  const base = 'id season seasonYear format title{native romaji english} startDate{year month day} externalLinks{url site}';
+  const q = withSched => `query($y:Int,$s:MediaSeason,$p:Int){Page(page:$p,perPage:25){pageInfo{hasNextPage} media(season:$s,seasonYear:$y,type:ANIME,sort:POPULARITY_DESC){${base}${withSched ? ' airingSchedule(perPage:1){nodes{episode airingAt}}' : ''}}}}`;
+  let withSched = true;
+  const map = new Map();
+  for (let page = 1; page <= 10; page++) {
+    const vars = { y: year, s: ANI_SEASON[season], p: page };
+    let data;
+    try { data = await anilistPage(q(withSched), vars); }
+    catch (e) {
+      if (withSched && page === 1 && e.status !== 429) { withSched = false; data = await anilistPage(q(false), vars); }
+      else throw e;
+    }
+    data.media.forEach(m => { if (!map.has(m.id)) map.set(m.id, parseSeasonItem(m)); });
+    if (onProgress) onProgress(map.size);
+    if (!data.pageInfo.hasNextPage) break;
+  }
+  return Array.from(map.values());
+}
+
+const sameWork = (a, aniId, title) => (aniId && a.aniId === aniId) || a.title === title;
+const isRegistered = it => animeInCurrent().some(a => sameWork(a, it.id, it.title));
+
+function pickVisible() {
+  const q = foldText($('#pickSearch').value.trim());
+  const tvOnly = $('#pickTvOnly').checked;
+  let list = pick.items.map((it, rank) => ({ it, rank }))
+    .filter(({ it }) => (!tvOnly || isTvFormat(it.format)) && (!q || foldText(it.alt).includes(q)));
+  if ($('#pickSort').value === 'day') {
+    const key = it => [weekdayIdx(it.date) ?? 7, it.time || '99:99'];
+    list.sort((a, b) => {
+      const ka = key(a.it), kb = key(b.it);
+      return ka[0] - kb[0] || ka[1].localeCompare(kb[1]) || a.rank - b.rank;
+    });
+  }
+  return list.map(x => x.it);
+}
+function pickInfo(it) {
+  const w = weekdayIdx(it.date);
+  const when = it.date ? `初回 ${fmtMD(it.date)}（${DAYS[w]}）${it.time ? ' ' + it.time : ''}` : '初回放送日未定';
+  return [when, FORMAT_LABEL[it.format] || it.format].filter(Boolean).join(' ・ ');
+}
+function updatePickCount() {
+  const n = pick.items.filter(it => pick.selected.has(it.id) && !isRegistered(it)).length;
+  const b = $('#pickAdd');
+  b.disabled = n === 0;
+  b.textContent = n ? `選択した${n}件を登録` : '選択した作品を登録';
+}
+function renderPicker() {
+  const list = pickVisible();
+  $('#pickList').innerHTML = list.length
+    ? list.map(it => {
+        const done = isRegistered(it);
+        const sel = pick.selected.has(it.id);
+        return `<label class="pick-item${done ? ' done' : ''}">
+          <input type="checkbox" data-pid="${it.id}"${done ? ' checked disabled' : sel ? ' checked' : ''}>
+          <span class="pick-main"><b>${esc(it.title)}</b><small>${esc(pickInfo(it))}</small></span>
+          ${done ? '<em class="pick-badge">登録済み</em>' : ''}
+        </label>`;
+      }).join('')
+    : `<p class="empty">${pick.loading ? '' : pick.items.length ? '条件に合う作品がありません。' : 'このクールの作品が見つかりませんでした。'}</p>`;
+  updatePickCount();
+}
+function setPickStatus(fetchedAt) {
+  const d = new Date(fetchedAt);
+  $('#pickStatus').textContent = `${pick.items.length}件（${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())} 取得）。放送日・時間はAniListの情報で、変更されることがあります。`;
+}
+async function loadPickList(force) {
+  if (pick.loading) return;
+  const { year, season } = state.current;
+  const key = seasonKey(year, season);
+  const cache = readCache();
+  if (!force && cache[key] && Array.isArray(cache[key].items)) {
+    pick.items = cache[key].items;
+    setPickStatus(cache[key].fetchedAt);
+    renderPicker();
+    return;
+  }
+  pick.loading = true;
+  $('#pickReload').disabled = true;
+  $('#pickStatus').textContent = '読み込み中…';
+  try {
+    const items = await fetchSeasonList(year, season, n => { $('#pickStatus').textContent = `読み込み中… ${n}件`; });
+    pick.items = items;
+    const c = readCache(); c[key] = { fetchedAt: Date.now(), items }; writeCache(c);
+    setPickStatus(Date.now());
+  } catch (e) {
+    $('#pickStatus').textContent = '取得に失敗しました。通信状況を確認して「更新」を押してください。' +
+      (pick.items.length ? '（保存済みの一覧を表示中）' : '');
+  } finally {
+    pick.loading = false;
+    $('#pickReload').disabled = false;
+    renderPicker();
+  }
+}
+function openPicker() {
+  pick.items = [];
+  pick.selected.clear();
+  $('#pickSearch').value = '';
+  $('#pickerTitle').textContent = `${seasonLabel(state.current.year, state.current.season)}のアニメを選ぶ`;
+  openSheet('pickerSheet');
+  renderPicker();
+  loadPickList(false);
+}
+function registerPicked() {
+  const { year, season } = state.current;
+  const chosen = pick.items.filter(it => pick.selected.has(it.id) && !isRegistered(it));
+  if (!chosen.length) return;
+  chosen.forEach(it => state.anime.push({
+    id: uid(), year, season, title: it.title, url: it.url, status: '○',
+    airDate: it.date, airTime: it.time, watched: 0, schedule: null, aniId: it.id,
+  }));
+  ensureSeason(year, season);
+  save(); closeSheets(); render();
+  toast(`${chosen.length}件を登録しました`);
+}
+
+/* ---- 前のクールから引き継ぐ ---- */
+function carrySourceItems() {
+  const v = $('#carrySrc').value; if (!v) return [];
+  const [y, s] = v.split('-');
+  return state.anime.filter(a => a.year === +y && a.season === s).sort(listOrder);
+}
+function renderCarry(resetSelection) {
+  const items = carrySourceItems();
+  if (resetSelection) {
+    carry.selected = new Set(items.filter(a => a.status === '○' && !animeInCurrent().some(c => sameWork(c, a.aniId, a.title))).map(a => a.id));
+  }
+  $('#carryList').innerHTML = items.length
+    ? items.map(a => {
+        const done = animeInCurrent().some(c => sameWork(c, a.aniId, a.title));
+        const sc = a.schedule ? `時間割り ${DAYS[a.schedule.day]} ${a.schedule.time || '--:--'}` : '時間割り未設定';
+        return `<label class="pick-item${done || a.status === '×' ? ' done' : ''}">
+          <input type="checkbox" data-cid="${a.id}"${done ? ' checked disabled' : carry.selected.has(a.id) ? ' checked' : ''}>
+          <span class="pick-main"><b>${esc(a.title)}</b><small>${a.status} ${STATUS_LABEL[a.status]} ・ ${a.watched}話まで ・ ${esc(sc)}</small></span>
+          ${done ? '<em class="pick-badge">登録済み</em>' : ''}
+        </label>`;
+      }).join('')
+    : '<p class="empty">このクールに記録がありません。</p>';
+  updateCarryCount();
+}
+function updateCarryCount() {
+  const n = carry.selected.size;
+  const b = $('#carryAdd');
+  b.disabled = n === 0;
+  b.textContent = n ? `選択した${n}件を引き継ぐ` : '選択した作品を引き継ぐ';
+}
+function openCarry() {
+  const cur = state.current;
+  const counts = s => state.anime.filter(a => a.year === s.year && a.season === s.season).length;
+  const sources = allSeasons().filter(s => !(s.year === cur.year && s.season === cur.season) && counts(s) > 0);
+  if (!sources.length) { toast('引き継げる他のクールの記録がありません'); return; }
+  const rank = seasonRank(cur.year, cur.season);
+  const def = sources.find(s => seasonRank(s.year, s.season) < rank) || sources[0];
+  $('#carrySrc').innerHTML = sources.map(s => {
+    const k = seasonKey(s.year, s.season);
+    return `<option value="${k}"${s === def ? ' selected' : ''}>${seasonLabel(s.year, s.season)}（${counts(s)}件）</option>`;
+  }).join('');
+  openSheet('carrySheet');
+  renderCarry(true);
+}
+function carryRegister() {
+  const { year, season } = state.current;
+  const chosen = carrySourceItems().filter(a => carry.selected.has(a.id) && !animeInCurrent().some(c => sameWork(c, a.aniId, a.title)));
+  if (!chosen.length) return;
+  chosen.forEach(a => state.anime.push({
+    id: uid(), year, season, title: a.title, url: a.url, status: '○',
+    airDate: a.airDate, airTime: a.airTime, watched: a.watched,
+    schedule: a.schedule ? { ...a.schedule } : null, aniId: a.aniId || 0,
+  }));
+  ensureSeason(year, season);
+  save(); closeSheets(); render();
+  toast(`${chosen.length}件を引き継ぎました`);
+}
+
+function bindPicker() {
+  $('#pickSearch').addEventListener('input', renderPicker);
+  $('#pickTvOnly').addEventListener('change', renderPicker);
+  $('#pickSort').addEventListener('change', renderPicker);
+  $('#pickReload').addEventListener('click', () => loadPickList(true));
+  $('#pickList').addEventListener('change', e => {
+    const c = e.target.closest('[data-pid]'); if (!c) return;
+    const id = +c.dataset.pid;
+    if (c.checked) pick.selected.add(id); else pick.selected.delete(id);
+    updatePickCount();
+  });
+  $('#pickAdd').addEventListener('click', registerPicked);
+  $('#pickOther').addEventListener('click', () => openAnimeSheet(null));
+  $('#pickCarry').addEventListener('click', openCarry);
+  $('#carrySrc').addEventListener('change', () => renderCarry(true));
+  $('#carryList').addEventListener('change', e => {
+    const c = e.target.closest('[data-cid]'); if (!c) return;
+    if (c.checked) carry.selected.add(c.dataset.cid); else carry.selected.delete(c.dataset.cid);
+    updateCarryCount();
+  });
+  $('#carryAdd').addEventListener('click', carryRegister);
 }
 
 /* ========== 時間割り登録シート ========== */
@@ -599,7 +841,7 @@ function bindEvents() {
   $('#seasonAddBtn').addEventListener('click', addSeason);
 
   // シートの開閉
-  $('#fab').addEventListener('click', () => openAnimeSheet(null));
+  $('#fab').addEventListener('click', openPicker);
   $('#menuBtn').addEventListener('click', openSettings);
   $('#backdrop').addEventListener('click', closeSheets);
   $$('[data-close]').forEach(b => b.addEventListener('click', closeSheets));
@@ -698,6 +940,7 @@ function init() {
     `<label><input type="radio" name="schedDay" value="${i}"><span>${d}</span></label>`).join('');
 
   bindEvents();
+  bindPicker();
   render();
 
   let v = 'list';

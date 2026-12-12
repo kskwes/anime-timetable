@@ -45,6 +45,37 @@
 
 <div id="backdrop" class="backdrop" hidden></div>
 
+<!-- 作品ピッカー（クールの一覧から選ぶ） -->
+<section id="pickerSheet" class="sheet tall" hidden>
+  <div class="sheet-head"><h2 id="pickerTitle">アニメを選ぶ</h2><button type="button" class="icon-btn" data-close aria-label="閉じる">✕</button></div>
+  <div class="sheet-body">
+    <input id="pickSearch" type="search" placeholder="作品名で絞り込み" autocomplete="off" enterkeyhint="search">
+    <div class="pick-opts">
+      <label class="check"><input type="checkbox" id="pickTvOnly" checked>TVアニメのみ</label>
+      <select id="pickSort" aria-label="並び順"><option value="pop">人気順</option><option value="day">曜日順</option></select>
+      <button id="pickReload" type="button" class="mini">更新</button>
+    </div>
+    <div class="pick-tools">
+      <button id="pickCarry" type="button" class="mini">前のクールから引き継ぐ</button>
+      <button id="pickOther" type="button" class="mini">手動入力・全体検索</button>
+    </div>
+    <p id="pickStatus" class="hint"></p>
+    <div id="pickList"></div>
+  </div>
+  <div class="sheet-foot"><button id="pickAdd" type="button" class="btn primary" disabled>選択した作品を登録</button></div>
+</section>
+
+<!-- 前のクールから引き継ぐ -->
+<section id="carrySheet" class="sheet tall" hidden>
+  <div class="sheet-head"><h2>前のクールから引き継ぐ</h2><button type="button" class="icon-btn" data-close aria-label="閉じる">✕</button></div>
+  <div class="sheet-body">
+    <label class="field"><span>引き継ぎ元のクール</span><select id="carrySrc"></select></label>
+    <p class="hint">話数と時間割りの設定も引き継がれます。元のクールの記録はそのまま残ります。</p>
+    <div id="carryList"></div>
+  </div>
+  <div class="sheet-foot"><button id="carryAdd" type="button" class="btn primary" disabled>選択した作品を引き継ぐ</button></div>
+</section>
+
 <!-- 登録・編集 -->
 <section id="animeSheet" class="sheet" hidden>
   <div class="sheet-head"><h2 id="animeSheetTitle">アニメを登録</h2><button type="button" class="icon-btn" data-close aria-label="閉じる">✕</button></div>

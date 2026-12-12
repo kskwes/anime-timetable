@@ -133,3 +133,20 @@ input[readonly]{background:#f6f7fa;color:var(--sub)}
 
 .season-name{flex:1;font-weight:600}
 .season-name small{display:block;color:var(--sub);font-weight:400;font-size:12px}
+
+.sheet.tall{height:92vh}
+.sheet-foot{padding:10px 16px calc(10px + var(--safe-b));border-top:1px solid var(--line);display:flex;gap:8px;background:#fff}
+.pick-opts{display:flex;gap:10px;align-items:center;margin:10px 0 8px;flex-wrap:wrap}
+.pick-opts select{width:auto;min-height:40px;padding:6px 10px}
+.pick-opts .mini{margin-left:auto}
+.check{display:inline-flex;align-items:center;gap:6px;font-size:14px}
+.check input{width:20px;height:20px}
+.pick-tools{display:flex;gap:8px;margin-bottom:6px}
+.pick-tools .mini{flex:1}
+.pick-item{display:flex;gap:12px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.pick-item input{flex:none;width:22px;height:22px}
+.pick-main{flex:1;min-width:0}
+.pick-main b{display:block;font-weight:600;word-break:break-word}
+.pick-main small{color:var(--sub);font-size:12px}
+.pick-item.done{opacity:.5}
+.pick-badge{font-style:normal;font-size:11px;color:var(--sub);background:#f1f2f6;border-radius:999px;padding:2px 8px;flex:none}
