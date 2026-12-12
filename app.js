@@ -330,7 +330,7 @@ async function anilistQuery(query, variables) {
   return json.data.Page.media;
 }
 async function searchAniList(q) {
-  const base = 'id siteUrl season seasonYear format title{native romaji} startDate{year month day}';
+  const base = 'id season seasonYear format title{native romaji} startDate{year month day} externalLinks{url site type}';
   const withSchedule = `query($s:String){Page(perPage:10){media(search:$s,type:ANIME,sort:SEARCH_MATCH){${base} airingSchedule(perPage:1){nodes{episode airingAt}}}}}`;
   const plain = `query($s:String){Page(perPage:10){media(search:$s,type:ANIME,sort:SEARCH_MATCH){${base}}}}`;
   try { return await anilistQuery(withSchedule, { s: q }); }
@@ -350,7 +350,9 @@ function parseAniResult(m) {
   else if (m.seasonYear && m.season) {
     year = m.seasonYear; season = { WINTER: '冬', SPRING: '春', SUMMER: '夏', FALL: '秋' }[m.season] || null;
   }
-  return { title, url: m.siteUrl || '', date, time, year, season, format: m.format || '' };
+  const links = Array.isArray(m.externalLinks) ? m.externalLinks : [];
+  const official = links.find(l => l && /^official\s*site$/i.test(l.site || '') && safeUrl(l.url));
+  return { title, url: official ? official.url : '', date, time, year, season, format: m.format || '' };
 }
 async function doSearch() {
   const q = $('#searchInput').value.trim();
