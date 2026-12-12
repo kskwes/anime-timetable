@@ -9,8 +9,8 @@
 <meta name="apple-mobile-web-app-title" content="アニメ時間割">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
 <title>アニメ時間割</title>
 </head>
@@ -80,6 +80,7 @@
         <label class="field"><span>配信時間</span><input id="fTime" type="time"></label>
         <label class="field"><span>配信場所</span><select id="fMedia"></select></label>
       </div>
+      <label class="field" id="fMediaManualWrap" hidden><span>配信場所の名前（手動入力）</span><input id="fMediaManual" type="text" autocomplete="off" placeholder="例: U-NEXT"></label>
       <label class="field"><span>視聴済み話数</span><input id="fWatched" type="number" inputmode="numeric" min="0" value="0"></label>
 
       <div class="form-actions">

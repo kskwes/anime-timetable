@@ -9,12 +9,13 @@ const DAYS = ['月', '火', '水', '木', '金', '土', '日'];
 const STATUSES = ['○', '△', '×'];
 const STATUS_LABEL = { '○': '継続', '△': '様子見', '×': '切る' };
 const PALETTE = ['#ef4444', '#22c55e', '#3b82f6', '#a855f7', '#f59e0b', '#ec4899', '#14b8a6', '#8b5cf6', '#f97316', '#64748b'];
+const MEDIA_VER = 2;
+const OLD_DEFAULT_MEDIA_IDS = ['m_danime', 'm_abema', 'm_tver', 'm_netflix'];
+const MANUAL = '__manual__';
 const DEFAULT_MEDIA = [
-  { id: 'm_danime', name: 'dアニメストア', color: PALETTE[0] },
-  { id: 'm_abema', name: 'ABEMA', color: PALETTE[1] },
-  { id: 'm_tver', name: 'TVer', color: PALETTE[2] },
-  { id: 'm_netflix', name: 'Netflix', color: PALETTE[3] },
-  { id: 'm_tv', name: 'TV放送', color: PALETTE[4] },
+  { id: 'm_prime', name: 'Amazon Prime Video', color: '#00a8e1' },
+  { id: 'm_dmmtv', name: 'DMM TV', color: '#ff2d6f' },
+  { id: 'm_tv', name: 'TV放送', color: '#475569' },
 ];
 
 /* ========== ユーティリティ ========== */
@@ -47,15 +48,21 @@ function fmtMD(dateStr) {
 /* ========== 状態 ========== */
 function defaultState() {
   const c = currentSeasonNow();
-  return { version: 1, media: DEFAULT_MEDIA.map(m => ({ ...m })), anime: [], seasons: [seasonKey(c.year, c.season)], current: c, lastExport: '' };
+  return { version: 1, mediaVer: MEDIA_VER, media: DEFAULT_MEDIA.map(m => ({ ...m })), anime: [], seasons: [seasonKey(c.year, c.season)], current: c, lastExport: '' };
 }
 function normalize(s) {
   const d = defaultState();
-  const media = (Array.isArray(s.media) ? s.media : d.media).map(m => ({
+  let media = (Array.isArray(s.media) ? s.media : d.media).map(m => ({
     id: m.id || uid(),
     name: String(m.name || '').trim() || '(名称未設定)',
     color: /^#[0-9a-f]{6}$/i.test(m.color) ? m.color : '#64748b',
   }));
+  if (s.mediaVer !== MEDIA_VER) {
+    // 旧バージョンの初期媒体を現在の初期媒体に置き換える（自分で追加した媒体は残す）
+    const custom = media.filter(m => !OLD_DEFAULT_MEDIA_IDS.includes(m.id) && !DEFAULT_MEDIA.some(dm => dm.id === m.id));
+    media = [...DEFAULT_MEDIA.map(m => ({ ...m })), ...custom];
+  }
+  const mediaIds = new Set(media.map(m => m.id));
   const anime = (Array.isArray(s.anime) ? s.anime : []).map(a => ({
     id: a.id || uid(),
     year: parseInt(a.year) || d.current.year,
@@ -65,7 +72,7 @@ function normalize(s) {
     status: STATUSES.includes(a.status) ? a.status : '○',
     airDate: String(a.airDate || ''),
     airTime: String(a.airTime || ''),
-    mediaId: String(a.mediaId || ''),
+    mediaId: mediaIds.has(a.mediaId) ? a.mediaId : '',
     watched: Math.max(0, parseInt(a.watched) || 0),
     schedule: a.schedule && Number.isInteger(a.schedule.day) && a.schedule.day >= 0 && a.schedule.day <= 6
       ? { day: a.schedule.day, time: String(a.schedule.time || '') } : null,
@@ -73,7 +80,7 @@ function normalize(s) {
   const cur = s.current && SEASONS.includes(s.current.season) && parseInt(s.current.year)
     ? { year: parseInt(s.current.year), season: s.current.season } : d.current;
   return {
-    version: 1, media, anime,
+    version: 1, mediaVer: MEDIA_VER, media, anime,
     seasons: Array.isArray(s.seasons) ? s.seasons.filter(x => typeof x === 'string') : [],
     current: cur,
     lastExport: typeof s.lastExport === 'string' ? s.lastExport : '',
@@ -259,7 +266,10 @@ let searchResultsData = [];
 
 function fillMediaSelect(selectedId) {
   $('#fMedia').innerHTML = '<option value="">（未設定）</option>' +
-    state.media.map(m => `<option value="${m.id}"${m.id === selectedId ? ' selected' : ''}>${esc(m.name)}</option>`).join('');
+    state.media.map(m => `<option value="${m.id}"${m.id === selectedId ? ' selected' : ''}>${esc(m.name)}</option>`).join('') +
+    `<option value="${MANUAL}">手動入力…</option>`;
+  $('#fMediaManualWrap').hidden = true;
+  $('#fMediaManual').value = '';
 }
 function updateWeekdayField() {
   const w = weekdayIdx($('#fDate').value);
@@ -380,6 +390,13 @@ function saveAnimeForm(e) {
   };
   if (!data.title || !data.year) return;
   if (data.url && !safeUrl(data.url)) { toast('URLは http:// か https:// で始めてください'); return; }
+  if (data.mediaId === MANUAL) {
+    const name = $('#fMediaManual').value.trim();
+    if (!name) { toast('配信場所の名前を入力してください'); return; }
+    let m = state.media.find(x => x.name.toLowerCase() === name.toLowerCase());
+    if (!m) { m = { id: uid(), name, color: PALETTE[state.media.length % PALETTE.length] }; state.media.push(m); }
+    data.mediaId = m.id;
+  }
   if (editingId) {
     const a = animeById(editingId); if (!a) return;
     Object.assign(a, data);
@@ -607,6 +624,11 @@ function bindEvents() {
     if (!confirm(`「${a.title}」を削除しますか？`)) return;
     state.anime = state.anime.filter(x => x.id !== editingId);
     save(); closeSheets(); render(); toast('削除しました');
+  });
+  $('#fMedia').addEventListener('change', () => {
+    const on = $('#fMedia').value === MANUAL;
+    $('#fMediaManualWrap').hidden = !on;
+    if (on) $('#fMediaManual').focus();
   });
   $('#searchBtn').addEventListener('click', doSearch);
   $('#searchInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } });
