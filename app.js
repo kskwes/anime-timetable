@@ -81,6 +81,8 @@ function normalize(s) {
     status: STATUSES.includes(a.status) ? a.status : '○',
     airDate: String(a.airDate || ''),
     airTime: String(a.airTime || ''),
+    streamDate: String(a.streamDate || ''),
+    streamTime: String(a.streamTime || ''),
     aniId: parseInt(a.aniId) || 0,
     watched: Math.max(0, parseInt(a.watched) || 0),
     schedule: normSchedule(a, mediaIds),
@@ -188,6 +190,10 @@ function listItemHtml(a) {
   const air = a.airDate
     ? `初回 ${fmtMD(a.airDate)}（${DAYS[wd]}）${a.airTime ? ' ' + esc(a.airTime) : ''}`
     : '初回放送日未設定';
+  const sw = weekdayIdx(a.streamDate);
+  const strm = (a.streamDate || a.streamTime)
+    ? `配信 ${a.streamDate ? fmtMD(a.streamDate) + (sw !== null ? `（${DAYS[sw]}）` : '') : ''}${a.streamTime ? ' ' + esc(a.streamTime) : ''}`
+    : '';
   const off = a.status === '×';
   const schedLabel = a.schedule ? `時間割り: ${DAYS[a.schedule.day]} ${esc(a.schedule.time || '--:--')}` : '＋時間割り';
   return `<article class="card${off ? ' dim' : ''}" data-id="${a.id}">
@@ -195,7 +201,7 @@ function listItemHtml(a) {
       <span class="badge" data-s="${a.status}" title="${STATUS_LABEL[a.status]}">${a.status}</span>
       <div class="card-title">${titleHtml(a)}</div>
     </div>
-    <div class="card-meta"><span>${air}</span>${a.schedule ? chipHtml(sm, a.schedule.channel) : ''}</div>
+    <div class="card-meta"><span>${air}</span>${strm ? `<span>${strm}</span>` : ''}${a.schedule ? chipHtml(sm, a.schedule.channel) : ''}</div>
     <div class="card-bottom">
       ${counterHtml(a)}
       <div class="card-actions">
@@ -290,6 +296,8 @@ function updateSchedMediaFields() {
 function updateWeekdayField() {
   const w = weekdayIdx($('#fDate').value);
   $('#fWeekday').value = w === null ? '—' : DAYS[w] + '曜日';
+  const sw = weekdayIdx($('#fStreamDate').value);
+  $('#fStreamWeekday').value = sw === null ? '—' : DAYS[sw] + '曜日';
 }
 function setStatusRadio(v) {
   const r = $(`#fStatusSeg input[value="${v}"]`); if (r) r.checked = true;
@@ -312,6 +320,8 @@ function openAnimeSheet(id) {
   setStatusRadio(a ? a.status : '○');
   $('#fDate').value = a ? a.airDate : '';
   $('#fTime').value = a ? a.airTime : '';
+  $('#fStreamDate').value = a ? a.streamDate : '';
+  $('#fStreamTime').value = a ? a.streamTime : '';
   $('#fWatched').value = a ? a.watched : 0;
   updateWeekdayField();
   openSheet('animeSheet');
@@ -404,6 +414,8 @@ function saveAnimeForm(e) {
     status: ($('#fStatusSeg input:checked') || {}).value || '○',
     airDate: $('#fDate').value,
     airTime: $('#fTime').value,
+    streamDate: $('#fStreamDate').value,
+    streamTime: $('#fStreamTime').value,
     watched: Math.max(0, parseInt($('#fWatched').value) || 0),
   };
   if (!data.title || !data.year) return;
@@ -627,7 +639,7 @@ function carryRegister() {
   if (!chosen.length) return;
   chosen.forEach(a => state.anime.push({
     id: uid(), year, season, title: a.title, url: a.url, status: '○',
-    airDate: a.airDate, airTime: a.airTime, watched: a.watched,
+    airDate: a.airDate, airTime: a.airTime, streamDate: a.streamDate, streamTime: a.streamTime, watched: a.watched,
     schedule: a.schedule ? { ...a.schedule } : null, aniId: a.aniId || 0,
   }));
   ensureSeason(year, season);
@@ -664,12 +676,17 @@ function openScheduleSheet(id) {
   const a = animeById(id); if (!a) return;
   schedId = id;
   $('#schedTitle').textContent = a.title;
-  const day = a.schedule ? a.schedule.day : (weekdayIdx(a.airDate) ?? todayIdx());
+  const day = a.schedule ? a.schedule.day : (weekdayIdx(a.streamDate) ?? weekdayIdx(a.airDate) ?? todayIdx());
   const r = $(`#schedDays input[value="${day}"]`); if (r) r.checked = true;
-  $('#schedTime').value = a.schedule ? a.schedule.time : a.airTime;
-  $('#schedFirst').textContent = a.airDate
-    ? `初回放送: ${fmtMD(a.airDate)}（${DAYS[weekdayIdx(a.airDate)]}）${a.airTime ? ' ' + a.airTime : ''}`
-    : '';
+  $('#schedTime').value = a.schedule ? a.schedule.time : (a.streamTime || a.airTime);
+  const fmtDT = (d, t) => {
+    const w = weekdayIdx(d);
+    return `${d ? fmtMD(d) + (w !== null ? `（${DAYS[w]}）` : '') : ''}${t ? ' ' + t : ''}`.trim();
+  };
+  $('#schedFirst').textContent = [
+    (a.airDate || a.airTime) ? `初回放送: ${fmtDT(a.airDate, a.airTime)}` : '',
+    (a.streamDate || a.streamTime) ? `配信: ${fmtDT(a.streamDate, a.streamTime)}` : '',
+  ].filter(Boolean).join('　');
   fillSchedMediaSelect(a.schedule ? a.schedule.mediaId : '');
   $('#schedChannel').value = a.schedule ? a.schedule.channel : '';
   $('#schedRemove').hidden = !a.schedule;
@@ -899,6 +916,7 @@ function bindEvents() {
     updateSchedMediaFields();
     if ($('#schedMediaSel').value === MANUAL) $('#schedManual').focus();
   });
+  $('#fStreamDate').addEventListener('change', updateWeekdayField);
   $('#searchBtn').addEventListener('click', doSearch);
   $('#searchInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } });
   $('#searchResults').addEventListener('click', e => {
