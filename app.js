@@ -51,13 +51,18 @@ function defaultState() {
   const c = currentSeasonNow();
   return { version: 1, mediaVer: MEDIA_VER, media: DEFAULT_MEDIA.map(m => ({ ...m })), anime: [], seasons: [seasonKey(c.year, c.season)], current: c, lastExport: '' };
 }
-function normSchedule(a, mediaIds) {
+function normSchedule(a) {
   const sc = a.schedule;
   if (!sc || !Number.isInteger(sc.day) || sc.day < 0 || sc.day > 6) return null;
-  // 旧データ（登録時に配信場所を持っていた版）からの移行を兼ねる
-  const mid = sc.mediaId !== undefined ? sc.mediaId : a.mediaId;
-  const ch = sc.channel !== undefined ? sc.channel : a.channel;
-  return { day: sc.day, time: String(sc.time || ''), mediaId: mediaIds.has(mid) ? mid : '', channel: String(ch || '') };
+  return { day: sc.day, time: String(sc.time || '') };
+}
+// 配信場所は作品ごとに持つ。旧データ（時間割り側に持っていた版）からの移行を兼ねる
+function pickMedia(a, ids) {
+  const sc = a.schedule || {};
+  const fromA = ids.has(a.mediaId);
+  const mediaId = fromA ? a.mediaId : (ids.has(sc.mediaId) ? sc.mediaId : '');
+  const channel = mediaId === TV_ID ? String((fromA ? a.channel : sc.channel) || '') : '';
+  return { mediaId, channel };
 }
 function normalize(s) {
   const d = defaultState();
@@ -84,8 +89,9 @@ function normalize(s) {
     streamDate: String(a.streamDate || ''),
     streamTime: String(a.streamTime || ''),
     aniId: parseInt(a.aniId) || 0,
+    ...pickMedia(a, mediaIds),
     watched: Math.max(0, parseInt(a.watched) || 0),
-    schedule: normSchedule(a, mediaIds),
+    schedule: normSchedule(a),
   }));
   const cur = s.current && SEASONS.includes(s.current.season) && parseInt(s.current.year)
     ? { year: parseInt(s.current.year), season: s.current.season } : d.current;
@@ -198,7 +204,7 @@ const listOrder = makeOrder('weekday');
 let listSort = 'weekday';
 try { const v = localStorage.getItem(SORT_KEY); if (['weekday', 'first', 'stream'].includes(v)) listSort = v; } catch (e) { /* ignore */ }
 function listItemHtml(a) {
-  const sm = a.schedule ? mediaOf(a.schedule.mediaId) : null;
+  const sm = mediaOf(a.mediaId);
   const wd = weekdayIdx(a.airDate);
   const air = a.airDate
     ? `初回 ${fmtMD(a.airDate)}（${DAYS[wd]}）${a.airTime ? ' ' + esc(a.airTime) : ''}`
@@ -214,7 +220,7 @@ function listItemHtml(a) {
       <span class="badge" data-s="${a.status}" title="${STATUS_LABEL[a.status]}">${a.status}</span>
       <div class="card-title">${titleHtml(a)}</div>
     </div>
-    <div class="card-meta"><span>${air}</span>${strm ? `<span>${strm}</span>` : ''}${a.schedule ? chipHtml(sm, a.schedule.channel) : ''}</div>
+    <div class="card-meta"><span>${air}</span>${strm ? `<span>${strm}</span>` : ''}${chipHtml(sm, a.channel)}</div>
     <div class="card-bottom">
       ${counterHtml(a)}
       <div class="card-actions">
@@ -238,13 +244,13 @@ function renderList() {
 /* ========== 描画: 時間割り ========== */
 let dayIdx = todayIdx();
 function slotHtml(a) {
-  const m = mediaOf(a.schedule.mediaId);
+  const m = mediaOf(a.mediaId);
   const c = m ? m.color : '#9ca3af';
   return `<div class="slot" data-id="${a.id}" style="--c:${c};--c-bg:${c}1f">
     <div class="slot-time">${esc(a.schedule.time || '--:--')}</div>
     <div class="slot-body">
       <div class="slot-title">${titleHtml(a)}</div>
-      <div class="slot-sub">${chipHtml(m, a.schedule.channel) || '<span class="chip" style="--c:#9ca3af">配信場所未設定</span>'}</div>
+      <div class="slot-sub">${chipHtml(m, a.channel) || '<span class="chip" style="--c:#9ca3af">配信場所未設定</span>'}</div>
     </div>
     ${counterHtml(a)}
   </div>`;
@@ -293,17 +299,17 @@ let editingId = null;
 let pendingAniId = 0;
 let searchResultsData = [];
 
-function fillSchedMediaSelect(selectedId) {
-  $('#schedMediaSel').innerHTML = '<option value="">（未設定）</option>' +
+function fillMediaSelect(selectedId) {
+  $('#fMedia').innerHTML = '<option value="">（未設定）</option>' +
     state.media.map(m => `<option value="${m.id}"${m.id === selectedId ? ' selected' : ''}>${esc(m.name)}</option>`).join('') +
     `<option value="${MANUAL}">手動入力…</option>`;
-  $('#schedManual').value = '';
-  updateSchedMediaFields();
+  $('#fMediaManual').value = '';
+  updateMediaFields();
 }
-function updateSchedMediaFields() {
-  const v = $('#schedMediaSel').value;
-  $('#schedManualWrap').hidden = v !== MANUAL;
-  $('#schedChannelWrap').hidden = v !== TV_ID;
+function updateMediaFields() {
+  const v = $('#fMedia').value;
+  $('#fMediaManualWrap').hidden = v !== MANUAL;
+  $('#fChannelWrap').hidden = v !== TV_ID;
 }
 function updateWeekdayField() {
   const w = weekdayIdx($('#fDate').value);
@@ -334,6 +340,8 @@ function openAnimeSheet(id) {
   $('#fTime').value = a ? a.airTime : '';
   $('#fStreamDate').value = a ? a.streamDate : '';
   $('#fStreamTime').value = a ? a.streamTime : '';
+  fillMediaSelect(a ? a.mediaId : '');
+  $('#fChannel').value = a ? a.channel : '';
   $('#fWatched').value = a ? a.watched : 0;
   updateWeekdayField();
   openSheet('animeSheet');
@@ -428,10 +436,19 @@ function saveAnimeForm(e) {
     airTime: $('#fTime').value,
     streamDate: $('#fStreamDate').value,
     streamTime: $('#fStreamTime').value,
+    mediaId: $('#fMedia').value,
     watched: Math.max(0, parseInt($('#fWatched').value) || 0),
   };
   if (!data.title || !data.year) return;
   if (data.url && !safeUrl(data.url)) { toast('URLは http:// か https:// で始めてください'); return; }
+  if (data.mediaId === MANUAL) {
+    const name = $('#fMediaManual').value.trim();
+    if (!name) { toast('配信場所の名前を入力してください'); return; }
+    let m = state.media.find(x => x.name.toLowerCase() === name.toLowerCase());
+    if (!m) { m = { id: uid(), name, color: PALETTE[state.media.length % PALETTE.length] }; state.media.push(m); }
+    data.mediaId = m.id;
+  }
+  data.channel = data.mediaId === TV_ID ? $('#fChannel').value.trim() : '';
   if (pendingAniId) data.aniId = pendingAniId;
   if (editingId) {
     const a = animeById(editingId); if (!a) return;
@@ -651,7 +668,7 @@ function carryRegister() {
   if (!chosen.length) return;
   chosen.forEach(a => state.anime.push({
     id: uid(), year, season, title: a.title, url: a.url, status: '○',
-    airDate: a.airDate, airTime: a.airTime, streamDate: a.streamDate, streamTime: a.streamTime, watched: a.watched,
+    airDate: a.airDate, airTime: a.airTime, streamDate: a.streamDate, streamTime: a.streamTime, mediaId: a.mediaId || '', channel: a.channel || '', watched: a.watched,
     schedule: a.schedule ? { ...a.schedule } : null, aniId: a.aniId || 0,
   }));
   ensureSeason(year, season);
@@ -699,24 +716,17 @@ function openScheduleSheet(id) {
     (a.airDate || a.airTime) ? `初回放送: ${fmtDT(a.airDate, a.airTime)}` : '',
     (a.streamDate || a.streamTime) ? `配信: ${fmtDT(a.streamDate, a.streamTime)}` : '',
   ].filter(Boolean).join('　');
-  fillSchedMediaSelect(a.schedule ? a.schedule.mediaId : '');
-  $('#schedChannel').value = a.schedule ? a.schedule.channel : '';
+  const sm = mediaOf(a.mediaId);
+  $('#schedMedia').innerHTML = sm
+    ? `配信場所: ${chipHtml(sm, a.channel)}（時間割りでこの色になります。変更は「編集」から）`
+    : '配信場所が未設定です。「編集」で設定すると色分けされます。';
   $('#schedRemove').hidden = !a.schedule;
   openSheet('scheduleSheet');
 }
 function saveSchedule() {
   const a = animeById(schedId); if (!a) return;
   const d = $('#schedDays input:checked');
-  let mediaId = $('#schedMediaSel').value;
-  if (mediaId === MANUAL) {
-    const name = $('#schedManual').value.trim();
-    if (!name) { toast('配信場所の名前を入力してください'); return; }
-    let m = state.media.find(x => x.name.toLowerCase() === name.toLowerCase());
-    if (!m) { m = { id: uid(), name, color: PALETTE[state.media.length % PALETTE.length] }; state.media.push(m); }
-    mediaId = m.id;
-  }
-  const channel = mediaId === TV_ID ? $('#schedChannel').value.trim() : '';
-  a.schedule = { day: d ? +d.value : todayIdx(), time: $('#schedTime').value, mediaId, channel };
+  a.schedule = { day: d ? +d.value : todayIdx(), time: $('#schedTime').value };
   save(); closeSheets(); render();
   toast(`時間割りに登録しました（${DAYS[a.schedule.day]}曜）`);
 }
@@ -773,10 +783,10 @@ function onMediaChange(e) {
 function onMediaClick(e) {
   const del = e.target.closest('[data-mdel]'); if (!del) return;
   const m = mediaOf(del.closest('.media-row').dataset.mid); if (!m) return;
-  const used = state.anime.filter(a => a.schedule && a.schedule.mediaId === m.id).length;
-  if (!confirm(`「${m.name}」を削除しますか？${used ? `\n（時間割りの${used}件が配信場所未設定になります）` : ''}`)) return;
+  const used = state.anime.filter(a => a.mediaId === m.id).length;
+  if (!confirm(`「${m.name}」を削除しますか？${used ? `\n（${used}件のアニメの配信場所が未設定になります）` : ''}`)) return;
   state.media = state.media.filter(x => x.id !== m.id);
-  state.anime.forEach(a => { if (a.schedule && a.schedule.mediaId === m.id) a.schedule.mediaId = ''; });
+  state.anime.forEach(a => { if (a.mediaId === m.id) { a.mediaId = ''; a.channel = ''; } });
   save(); renderMediaSheet(); render();
 }
 function addMedia() {
@@ -932,9 +942,9 @@ function bindEvents() {
     state.anime = state.anime.filter(x => x.id !== editingId);
     save(); closeSheets(); render(); toast('削除しました');
   });
-  $('#schedMediaSel').addEventListener('change', () => {
-    updateSchedMediaFields();
-    if ($('#schedMediaSel').value === MANUAL) $('#schedManual').focus();
+  $('#fMedia').addEventListener('change', () => {
+    updateMediaFields();
+    if ($('#fMedia').value === MANUAL) $('#fMediaManual').focus();
   });
   $('#fStreamDate').addEventListener('change', updateWeekdayField);
   $('#searchBtn').addEventListener('click', doSearch);
