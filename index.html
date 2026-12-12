@@ -30,7 +30,14 @@
 
 <main>
   <section id="listView" class="view active">
-    <p id="listSummary" class="summary"></p>
+    <div class="list-head">
+      <p id="listSummary" class="summary"></p>
+      <select id="listSort" aria-label="並び順">
+        <option value="weekday">曜日順</option>
+        <option value="first">初回日順</option>
+        <option value="stream">配信日順</option>
+      </select>
+    </div>
     <div id="animeList"></div>
   </section>
 

@@ -3,7 +3,7 @@
 
 /* ========== 定数 ========== */
 const STORAGE_KEY = 'animeTimetable.v1';
-const VIEW_KEY = 'animeTimetable.view';
+const SORT_KEY = 'animeTimetable.listSort';
 const SEASONS = ['冬', '春', '夏', '秋'];
 const DAYS = ['月', '火', '水', '木', '金', '土', '日'];
 const STATUSES = ['○', '△', '×'];
@@ -175,15 +175,28 @@ function renderHeader() {
 }
 
 /* ========== 描画: 登録一覧 ========== */
-function listOrder(a, b) {
-  const ax = a.status === '×' ? 1 : 0, bx = b.status === '×' ? 1 : 0;
-  if (ax !== bx) return ax - bx;
-  const aw = weekdayIdx(a.airDate) ?? 7, bw = weekdayIdx(b.airDate) ?? 7;
-  if (aw !== bw) return aw - bw;
-  const at = a.airTime || '99:99', bt = b.airTime || '99:99';
-  if (at !== bt) return at.localeCompare(bt);
-  return a.title.localeCompare(b.title, 'ja');
+// 並び順（すべて昇順・同じ日付/曜日は時間順・×は常に最後）
+// 配信日が未入力の作品は、初回放送の日時で代用する
+function sortKey(a, mode) {
+  const sd = a.streamDate || a.airDate, st = a.streamTime || a.airTime;
+  if (mode === 'first') return [a.airDate || '9999-99-99', a.airTime || '99:99'];
+  if (mode === 'stream') return [sd || '9999-99-99', st || '99:99'];
+  const w = weekdayIdx(sd);
+  return [w === null ? 7 : w, st || '99:99'];
 }
+function makeOrder(mode) {
+  return (a, b) => {
+    const ax = a.status === '×' ? 1 : 0, bx = b.status === '×' ? 1 : 0;
+    if (ax !== bx) return ax - bx;
+    const ka = sortKey(a, mode), kb = sortKey(b, mode);
+    if (ka[0] !== kb[0]) return ka[0] < kb[0] ? -1 : 1;
+    if (ka[1] !== kb[1]) return ka[1] < kb[1] ? -1 : 1;
+    return a.title.localeCompare(b.title, 'ja');
+  };
+}
+const listOrder = makeOrder('weekday');
+let listSort = 'weekday';
+try { const v = localStorage.getItem(SORT_KEY); if (['weekday', 'first', 'stream'].includes(v)) listSort = v; } catch (e) { /* ignore */ }
 function listItemHtml(a) {
   const sm = a.schedule ? mediaOf(a.schedule.mediaId) : null;
   const wd = weekdayIdx(a.airDate);
@@ -212,7 +225,7 @@ function listItemHtml(a) {
   </article>`;
 }
 function renderList() {
-  const items = animeInCurrent().sort(listOrder);
+  const items = animeInCurrent().sort(makeOrder(listSort));
   const c = s => items.filter(a => a.status === s).length;
   $('#listSummary').textContent = items.length
     ? `全${items.length}作品　○ ${c('○')}　△ ${c('△')}　× ${c('×')}`
@@ -271,7 +284,6 @@ function setView(v) {
   document.body.dataset.view = v;
   $$('.view').forEach(el => el.classList.toggle('active', el.id === v + 'View'));
   $$('.view-tabs button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
-  try { localStorage.setItem(VIEW_KEY, v); } catch (e) { /* ignore */ }
   if (v === 'timetable') alignPager();
   window.scrollTo(0, 0);
 }
@@ -848,6 +860,14 @@ function bindEvents() {
   // ビュー切替
   $$('.view-tabs button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
 
+  // 登録一覧の並び順
+  $('#listSort').value = listSort;
+  $('#listSort').addEventListener('change', e => {
+    listSort = e.target.value;
+    try { localStorage.setItem(SORT_KEY, listSort); } catch (err) { /* ignore */ }
+    renderList();
+  });
+
   // クール
   $('#seasonSelect').addEventListener('change', e => {
     const [y, s] = e.target.value.split('-');
@@ -961,9 +981,7 @@ function init() {
   bindPicker();
   render();
 
-  let v = 'list';
-  try { v = localStorage.getItem(VIEW_KEY) || 'list'; } catch (e) { /* ignore */ }
-  setView(v === 'timetable' ? 'timetable' : 'list');
+  setView('timetable'); // 起動時は常に時間割りを表示
 
   // ブラウザによるデータ自動削除を起きにくくする（対応ブラウザのみ）
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});

@@ -150,3 +150,7 @@ input[readonly]{background:#f6f7fa;color:var(--sub)}
 .pick-main small{color:var(--sub);font-size:12px}
 .pick-item.done{opacity:.5}
 .pick-badge{font-style:normal;font-size:11px;color:var(--sub);background:#f1f2f6;border-radius:999px;padding:2px 8px;flex:none}
+
+.list-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.list-head .summary{margin:0 4px;flex:1}
+.list-head select{width:auto;min-height:38px;padding:4px 10px;font-size:14px}
