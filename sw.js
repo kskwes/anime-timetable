@@ -1,9 +1,9 @@
 // ネットワーク優先・失敗時にキャッシュを使うシンプルなService Worker。
 // ファイルを更新してGitHubにアップすれば、オンライン時は常に最新版が表示されます。
-const CACHE = 'anime-timetable-v1';
+const CACHE = 'anime-timetable-v2';
 const ASSETS = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
-  'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
+  'icon-180.png', 'icon-192.png', 'icon-512.png',
 ];
 
 self.addEventListener('install', e => {
@@ -23,7 +23,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   if (new URL(req.url).origin !== self.location.origin) return;
   e.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then(res => {
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); }
         return res;

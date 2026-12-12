@@ -375,7 +375,7 @@ async function doSearch() {
 function applySearchResult(i) {
   const r = searchResultsData[i]; if (!r) return;
   $('#fTitle').value = r.title;
-  if (r.url && !$('#fUrl').value) $('#fUrl').value = r.url;
+  $('#fUrl').value = r.url; // 公式サイトのみ。無い場合は空にする
   if (r.date) $('#fDate').value = r.date;
   if (r.time) $('#fTime').value = r.time;
   if (r.year) $('#fYear').value = r.year;
