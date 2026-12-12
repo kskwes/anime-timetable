@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="アニメ時間割">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+<title>アニメ時間割</title>
+</head>
+<body data-view="list">
+
+<header class="app-header">
+  <div class="season-row">
+    <select id="seasonSelect" aria-label="クール切替"></select>
+    <button id="addSeasonBtn" class="icon-btn" type="button" aria-label="クールを追加">＋</button>
+    <button id="menuBtn" class="icon-btn" type="button" aria-label="設定">⚙</button>
+  </div>
+  <nav class="view-tabs">
+    <button type="button" data-view="list" class="active">登録一覧</button>
+    <button type="button" data-view="timetable">時間割り</button>
+  </nav>
+</header>
+
+<main>
+  <section id="listView" class="view active">
+    <p id="listSummary" class="summary"></p>
+    <div id="animeList"></div>
+  </section>
+
+  <section id="timetableView" class="view">
+    <div id="dayTabs" class="day-tabs"></div>
+    <div id="legend" class="legend"></div>
+    <div id="dayPager" class="day-pager"></div>
+  </section>
+</main>
+
+<button id="fab" class="fab" type="button">＋ アニメを登録</button>
+
+<div id="backdrop" class="backdrop" hidden></div>
+
+<!-- 登録・編集 -->
+<section id="animeSheet" class="sheet" hidden>
+  <div class="sheet-head"><h2 id="animeSheetTitle">アニメを登録</h2><button type="button" class="icon-btn" data-close aria-label="閉じる">✕</button></div>
+  <div class="sheet-body">
+    <div id="searchBox">
+      <span class="label">AniListで検索して自動入力</span>
+      <div class="search-row">
+        <input id="searchInput" type="search" placeholder="作品名（日本語OK）" enterkeyhint="search" autocomplete="off">
+        <button id="searchBtn" type="button" class="btn">検索</button>
+      </div>
+      <p id="searchStatus" class="hint"></p>
+      <ul id="searchResults" class="results"></ul>
+      <div class="divider"><span>手動入力・確認</span></div>
+    </div>
+
+    <form id="animeForm">
+      <div class="row2">
+        <label class="field"><span>時期（年）</span><input id="fYear" type="number" inputmode="numeric" min="1990" max="2100" required></label>
+        <label class="field"><span>季</span><select id="fSeason"></select></label>
+      </div>
+      <label class="field"><span>タイトル</span><input id="fTitle" type="text" required autocomplete="off"></label>
+      <label class="field"><span>URL</span><input id="fUrl" type="url" inputmode="url" placeholder="https://"></label>
+
+      <div class="field"><span>継続</span>
+        <div class="seg" id="fStatusSeg"></div>
+      </div>
+
+      <div class="row2">
+        <label class="field"><span>配信日（初回）</span><input id="fDate" type="date"></label>
+        <label class="field"><span>曜日（自動）</span><input id="fWeekday" type="text" readonly tabindex="-1"></label>
+      </div>
+      <div class="row2">
+        <label class="field"><span>配信時間</span><input id="fTime" type="time"></label>
+        <label class="field"><span>配信場所</span><select id="fMedia"></select></label>
+      </div>
+      <label class="field"><span>視聴済み話数</span><input id="fWatched" type="number" inputmode="numeric" min="0" value="0"></label>
+
+      <div class="form-actions">
+        <button id="deleteBtn" type="button" class="btn danger" hidden>削除</button>
+        <button type="submit" class="btn primary">保存</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<!-- 時間割り登録 -->
+<section id="scheduleSheet" class="sheet" hidden>
+  <div class="sheet-head"><h2>時間割りに登録</h2><button type="button" class="icon-btn" data-close aria-label="閉じる">✕</button></div>
+  <div class="sheet-body">
+    <p id="schedTitle" class="sched-title"></p>
+    <div class="field"><span>視聴する曜日</span><div class="seg seg7" id="schedDays"></div></div>
+    <label class="field"><span>視聴する時間</span><input id="schedTime" type="time"></label>
+    <p id="schedMedia" class="hint"></p>
+    <div class="form-actions">
+      <button id="schedRemove" type="button" class="btn danger" hidden>時間割りから外す</button>
+      <button id="schedSave" type="button" class="btn primary">保存</button>
+    </div>
+  </div>
+</section>
+
+<!-- クール追加 -->
+<section id="seasonSheet" class="sheet" hidden>
+  <div class="sheet-head"><h2>クールを追加</h2><button type="button" class="icon-btn" data-close aria-label="閉じる">✕</button></div>
+  <div class="sheet-body">
+    <div class="row2">
+      <label class="field"><span>年</span><input id="sYear" type="number" inputmode="numeric" min="1990" max="2100"></label>
+      <label class="field"><span>季</span><select id="sSeason"></select></label>
+    </div>
+    <div class="form-actions"><button id="seasonAddBtn" type="button" class="btn primary">追加して切り替え</button></div>
+  </div>
+</section>
+
+<!-- 配信場所 -->
+<section id="mediaSheet" class="sheet" hidden>
+  <div class="sheet-head"><h2>配信場所の管理</h2><button type="button" class="icon-btn" data-close aria-label="閉じる">✕</button></div>
+  <div class="sheet-body">
+    <p class="hint">色は時間割りの色分けに使われます。名前・色は変更すると即反映されます。</p>
+    <div id="mediaRows"></div>
+    <div class="media-add">
+      <input id="newMediaName" type="text" placeholder="新しい配信場所（例: Prime Video）" autocomplete="off">
+      <button id="newMediaBtn" type="button" class="btn">追加</button>
+    </div>
+  </div>
+</section>
+
+<!-- 設定 -->
+<section id="settingsSheet" class="sheet" hidden>
+  <div class="sheet-head"><h2>設定</h2><button type="button" class="icon-btn" data-close aria-label="閉じる">✕</button></div>
+  <div class="sheet-body">
+    <button id="openMediaBtn" type="button" class="btn block">配信場所を管理</button>
+
+    <h3 class="sub-h">バックアップ</h3>
+    <p class="hint">データはこの端末のブラウザ内に保存されています。機種変更やデータ消失に備えて、ときどき書き出しておくと安心です。</p>
+    <button id="exportBtn" type="button" class="btn block">データを書き出す（JSON）</button>
+    <button id="importBtn" type="button" class="btn block">データを読み込む</button>
+    <input id="importFile" type="file" accept=".json,application/json" hidden>
+    <p id="lastExport" class="hint"></p>
+
+    <h3 class="sub-h">クールのデータ</h3>
+    <button id="deleteSeasonBtn" type="button" class="btn block danger">表示中のクールの記録をすべて削除</button>
+  </div>
+</section>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>

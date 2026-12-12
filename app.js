@@ -1,0 +1,662 @@
+(() => {
+'use strict';
+
+/* ========== 定数 ========== */
+const STORAGE_KEY = 'animeTimetable.v1';
+const VIEW_KEY = 'animeTimetable.view';
+const SEASONS = ['冬', '春', '夏', '秋'];
+const DAYS = ['月', '火', '水', '木', '金', '土', '日'];
+const STATUSES = ['○', '△', '×'];
+const STATUS_LABEL = { '○': '継続', '△': '様子見', '×': '切る' };
+const PALETTE = ['#ef4444', '#22c55e', '#3b82f6', '#a855f7', '#f59e0b', '#ec4899', '#14b8a6', '#8b5cf6', '#f97316', '#64748b'];
+const DEFAULT_MEDIA = [
+  { id: 'm_danime', name: 'dアニメストア', color: PALETTE[0] },
+  { id: 'm_abema', name: 'ABEMA', color: PALETTE[1] },
+  { id: 'm_tver', name: 'TVer', color: PALETTE[2] },
+  { id: 'm_netflix', name: 'Netflix', color: PALETTE[3] },
+  { id: 'm_tv', name: 'TV放送', color: PALETTE[4] },
+];
+
+/* ========== ユーティリティ ========== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const pad = n => String(n).padStart(2, '0');
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function safeUrl(u) {
+  try { const x = new URL(u); return (x.protocol === 'http:' || x.protocol === 'https:') ? x.href : ''; }
+  catch { return ''; }
+}
+const seasonOfMonth = m => SEASONS[Math.floor((m - 1) / 3)];
+const seasonKey = (y, s) => `${y}-${s}`;
+const seasonRank = (y, s) => y * 4 + SEASONS.indexOf(s);
+const seasonLabel = (y, s) => `${y}年${s}`;
+function currentSeasonNow() { const d = new Date(); return { year: d.getFullYear(), season: seasonOfMonth(d.getMonth() + 1) }; }
+// 月曜=0 … 日曜=6
+function weekdayIdx(dateStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr || '');
+  if (!m) return null;
+  return (new Date(+m[1], +m[2] - 1, +m[3]).getDay() + 6) % 7;
+}
+const todayIdx = () => (new Date().getDay() + 6) % 7;
+function fmtMD(dateStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr || '');
+  return m ? `${+m[2]}/${+m[3]}` : '';
+}
+
+/* ========== 状態 ========== */
+function defaultState() {
+  const c = currentSeasonNow();
+  return { version: 1, media: DEFAULT_MEDIA.map(m => ({ ...m })), anime: [], seasons: [seasonKey(c.year, c.season)], current: c, lastExport: '' };
+}
+function normalize(s) {
+  const d = defaultState();
+  const media = (Array.isArray(s.media) ? s.media : d.media).map(m => ({
+    id: m.id || uid(),
+    name: String(m.name || '').trim() || '(名称未設定)',
+    color: /^#[0-9a-f]{6}$/i.test(m.color) ? m.color : '#64748b',
+  }));
+  const anime = (Array.isArray(s.anime) ? s.anime : []).map(a => ({
+    id: a.id || uid(),
+    year: parseInt(a.year) || d.current.year,
+    season: SEASONS.includes(a.season) ? a.season : d.current.season,
+    title: String(a.title || ''),
+    url: String(a.url || ''),
+    status: STATUSES.includes(a.status) ? a.status : '○',
+    airDate: String(a.airDate || ''),
+    airTime: String(a.airTime || ''),
+    mediaId: String(a.mediaId || ''),
+    watched: Math.max(0, parseInt(a.watched) || 0),
+    schedule: a.schedule && Number.isInteger(a.schedule.day) && a.schedule.day >= 0 && a.schedule.day <= 6
+      ? { day: a.schedule.day, time: String(a.schedule.time || '') } : null,
+  }));
+  const cur = s.current && SEASONS.includes(s.current.season) && parseInt(s.current.year)
+    ? { year: parseInt(s.current.year), season: s.current.season } : d.current;
+  return {
+    version: 1, media, anime,
+    seasons: Array.isArray(s.seasons) ? s.seasons.filter(x => typeof x === 'string') : [],
+    current: cur,
+    lastExport: typeof s.lastExport === 'string' ? s.lastExport : '',
+  };
+}
+function load() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return normalize(JSON.parse(raw));
+  } catch (e) { console.warn('load failed', e); }
+  return defaultState();
+}
+let state = load();
+function save() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+  catch (e) { toast('保存に失敗しました（保存容量・プライベートモードを確認）'); }
+}
+function ensureSeason(y, s) {
+  const k = seasonKey(y, s);
+  if (!state.seasons.includes(k)) state.seasons.push(k);
+}
+function allSeasons() {
+  const set = new Map();
+  const add = (y, s) => set.set(seasonKey(y, s), { year: y, season: s });
+  state.seasons.forEach(k => { const [y, s] = k.split('-'); if (SEASONS.includes(s) && +y) add(+y, s); });
+  state.anime.forEach(a => add(a.year, a.season));
+  add(state.current.year, state.current.season);
+  return Array.from(set.values()).sort((a, b) => seasonRank(b.year, b.season) - seasonRank(a.year, a.season));
+}
+const mediaOf = id => state.media.find(m => m.id === id) || null;
+const animeInCurrent = () => state.anime.filter(a => a.year === state.current.year && a.season === state.current.season);
+const animeById = id => state.anime.find(a => a.id === id);
+
+/* ========== トースト・シート ========== */
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+}
+function openSheet(id) {
+  $$('.sheet').forEach(s => { s.hidden = s.id !== id; });
+  $('#backdrop').hidden = false;
+  document.body.classList.add('lock');
+  const body = $('#' + id + ' .sheet-body'); if (body) body.scrollTop = 0;
+}
+function closeSheets() {
+  $$('.sheet').forEach(s => { s.hidden = true; });
+  $('#backdrop').hidden = true;
+  document.body.classList.remove('lock');
+}
+
+/* ========== 描画: 共通パーツ ========== */
+function counterHtml(a) {
+  return `<div class="counter">
+    <button type="button" class="cbtn" data-act="dec" aria-label="1話戻す">−</button>
+    <span class="count"><b data-count="${a.id}">${a.watched}</b>話まで</span>
+    <button type="button" class="cbtn plus" data-act="inc" aria-label="1話進める">＋1</button>
+  </div>`;
+}
+function titleHtml(a) {
+  const u = safeUrl(a.url);
+  return u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(a.title)}</a>` : esc(a.title);
+}
+function chipHtml(m) {
+  return m ? `<span class="chip" style="--c:${m.color}">${esc(m.name)}</span>` : '';
+}
+function updateCounts(id) {
+  const a = animeById(id); if (!a) return;
+  $$(`[data-count="${id}"]`).forEach(el => { el.textContent = a.watched; });
+}
+
+/* ========== 描画: ヘッダー ========== */
+function renderHeader() {
+  const sel = $('#seasonSelect');
+  sel.innerHTML = allSeasons().map(s => {
+    const k = seasonKey(s.year, s.season);
+    const cur = s.year === state.current.year && s.season === state.current.season;
+    return `<option value="${k}"${cur ? ' selected' : ''}>${seasonLabel(s.year, s.season)}</option>`;
+  }).join('');
+}
+
+/* ========== 描画: 登録一覧 ========== */
+function listOrder(a, b) {
+  const ax = a.status === '×' ? 1 : 0, bx = b.status === '×' ? 1 : 0;
+  if (ax !== bx) return ax - bx;
+  const aw = weekdayIdx(a.airDate) ?? 7, bw = weekdayIdx(b.airDate) ?? 7;
+  if (aw !== bw) return aw - bw;
+  const at = a.airTime || '99:99', bt = b.airTime || '99:99';
+  if (at !== bt) return at.localeCompare(bt);
+  return a.title.localeCompare(b.title, 'ja');
+}
+function listItemHtml(a) {
+  const m = mediaOf(a.mediaId);
+  const wd = weekdayIdx(a.airDate);
+  const air = a.airDate
+    ? `${fmtMD(a.airDate)}〜 毎週${DAYS[wd]}${a.airTime ? ' ' + esc(a.airTime) : ''}`
+    : '配信日未設定';
+  const off = a.status === '×';
+  const schedLabel = a.schedule ? `時間割り: ${DAYS[a.schedule.day]} ${esc(a.schedule.time || '--:--')}` : '＋時間割り';
+  return `<article class="card${off ? ' dim' : ''}" data-id="${a.id}">
+    <div class="card-top">
+      <span class="badge" data-s="${a.status}" title="${STATUS_LABEL[a.status]}">${a.status}</span>
+      <div class="card-title">${titleHtml(a)}</div>
+    </div>
+    <div class="card-meta"><span>${air}</span>${chipHtml(m)}</div>
+    <div class="card-bottom">
+      ${counterHtml(a)}
+      <div class="card-actions">
+        <button type="button" class="mini${a.schedule && !off ? ' on' : ''}" data-act="schedule"${off ? ' disabled' : ''}>${schedLabel}</button>
+        <button type="button" class="mini" data-act="edit">編集</button>
+      </div>
+    </div>
+  </article>`;
+}
+function renderList() {
+  const items = animeInCurrent().sort(listOrder);
+  const c = s => items.filter(a => a.status === s).length;
+  $('#listSummary').textContent = items.length
+    ? `全${items.length}作品　○ ${c('○')}　△ ${c('△')}　× ${c('×')}`
+    : '';
+  $('#animeList').innerHTML = items.length
+    ? items.map(listItemHtml).join('')
+    : `<div class="empty">${esc(seasonLabel(state.current.year, state.current.season))}の登録はまだありません。<br>右下の「＋ アニメを登録」から追加してください。</div>`;
+}
+
+/* ========== 描画: 時間割り ========== */
+let dayIdx = todayIdx();
+function slotHtml(a) {
+  const m = mediaOf(a.mediaId);
+  const c = m ? m.color : '#9ca3af';
+  return `<div class="slot" data-id="${a.id}" style="--c:${c};--c-bg:${c}1f">
+    <div class="slot-time">${esc(a.schedule.time || '--:--')}</div>
+    <div class="slot-body">
+      <div class="slot-title">${titleHtml(a)}</div>
+      <div class="slot-sub">${chipHtml(m) || '<span class="chip" style="--c:#9ca3af">配信場所未設定</span>'}</div>
+    </div>
+    ${counterHtml(a)}
+  </div>`;
+}
+function updateDayTabs() {
+  $$('#dayTabs .day-tab').forEach(b => b.classList.toggle('active', +b.dataset.day === dayIdx));
+}
+function alignPager() {
+  const p = $('#dayPager');
+  if (p.clientWidth) p.scrollLeft = dayIdx * p.clientWidth;
+}
+function renderTimetable() {
+  const items = animeInCurrent().filter(a => a.schedule && a.status !== '×');
+  const byDay = DAYS.map((_, d) => items
+    .filter(a => a.schedule.day === d)
+    .sort((a, b) => (a.schedule.time || '99:99').localeCompare(b.schedule.time || '99:99') || a.title.localeCompare(b.title, 'ja')));
+  $('#dayTabs').innerHTML = DAYS.map((n, d) =>
+    `<button type="button" class="day-tab${d === todayIdx() ? ' today' : ''}" data-day="${d}">${n}${byDay[d].length ? `<i>${byDay[d].length}</i>` : ''}</button>`).join('');
+  $('#legend').innerHTML = state.media.map(chipHtml).join('');
+  $('#dayPager').innerHTML = byDay.map((list, d) =>
+    `<div class="day-pane" data-day="${d}">
+      <h3 class="pane-title">${DAYS[d]}曜日${d === todayIdx() ? '<span class="today-mark">今日</span>' : ''}</h3>
+      ${list.length ? list.map(slotHtml).join('') : '<p class="empty-day">この曜日の予定はありません</p>'}
+    </div>`).join('');
+  updateDayTabs();
+  alignPager();
+}
+
+function render() {
+  renderHeader();
+  renderList();
+  renderTimetable();
+}
+
+/* ========== ビュー切替 ========== */
+function setView(v) {
+  document.body.dataset.view = v;
+  $$('.view').forEach(el => el.classList.toggle('active', el.id === v + 'View'));
+  $$('.view-tabs button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
+  try { localStorage.setItem(VIEW_KEY, v); } catch (e) { /* ignore */ }
+  if (v === 'timetable') alignPager();
+  window.scrollTo(0, 0);
+}
+
+/* ========== 登録・編集シート ========== */
+let editingId = null;
+let searchResultsData = [];
+
+function fillMediaSelect(selectedId) {
+  $('#fMedia').innerHTML = '<option value="">（未設定）</option>' +
+    state.media.map(m => `<option value="${m.id}"${m.id === selectedId ? ' selected' : ''}>${esc(m.name)}</option>`).join('');
+}
+function updateWeekdayField() {
+  const w = weekdayIdx($('#fDate').value);
+  $('#fWeekday').value = w === null ? '—' : DAYS[w] + '曜日';
+}
+function setStatusRadio(v) {
+  const r = $(`#fStatusSeg input[value="${v}"]`); if (r) r.checked = true;
+}
+function openAnimeSheet(id) {
+  editingId = id || null;
+  const a = id ? animeById(id) : null;
+  $('#animeSheetTitle').textContent = a ? 'アニメを編集' : 'アニメを登録';
+  $('#searchBox').hidden = !!a;
+  $('#deleteBtn').hidden = !a;
+  $('#searchInput').value = '';
+  $('#searchStatus').textContent = '';
+  $('#searchResults').innerHTML = '';
+  searchResultsData = [];
+  $('#fYear').value = a ? a.year : state.current.year;
+  $('#fSeason').value = a ? a.season : state.current.season;
+  $('#fTitle').value = a ? a.title : '';
+  $('#fUrl').value = a ? a.url : '';
+  setStatusRadio(a ? a.status : '○');
+  $('#fDate').value = a ? a.airDate : '';
+  $('#fTime').value = a ? a.airTime : '';
+  $('#fWatched').value = a ? a.watched : 0;
+  fillMediaSelect(a ? a.mediaId : '');
+  updateWeekdayField();
+  openSheet('animeSheet');
+}
+
+/* ---- AniList 検索 ---- */
+function jstParts(unix) {
+  const f = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  const p = Object.fromEntries(f.formatToParts(new Date(unix * 1000)).map(x => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+}
+async function anilistQuery(query, variables) {
+  const res = await fetch('https://graphql.anilist.co', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+    body: JSON.stringify({ query, variables }),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json || json.errors) throw new Error('anilist ' + res.status);
+  return json.data.Page.media;
+}
+async function searchAniList(q) {
+  const base = 'id siteUrl season seasonYear format title{native romaji} startDate{year month day}';
+  const withSchedule = `query($s:String){Page(perPage:10){media(search:$s,type:ANIME,sort:SEARCH_MATCH){${base} airingSchedule(perPage:1){nodes{episode airingAt}}}}}`;
+  const plain = `query($s:String){Page(perPage:10){media(search:$s,type:ANIME,sort:SEARCH_MATCH){${base}}}}`;
+  try { return await anilistQuery(withSchedule, { s: q }); }
+  catch (e) { return await anilistQuery(plain, { s: q }); }
+}
+function parseAniResult(m) {
+  const title = (m.title && (m.title.native || m.title.romaji)) || '(タイトル不明)';
+  let date = '', time = '';
+  const nodes = m.airingSchedule && m.airingSchedule.nodes;
+  const ep1 = nodes && nodes.find(n => n.episode === 1);
+  if (ep1) { const p = jstParts(ep1.airingAt); date = p.date; time = p.time; }
+  else if (m.startDate && m.startDate.year && m.startDate.month && m.startDate.day) {
+    date = `${m.startDate.year}-${pad(m.startDate.month)}-${pad(m.startDate.day)}`;
+  }
+  let year = null, season = null;
+  if (date) { year = +date.slice(0, 4); season = seasonOfMonth(+date.slice(5, 7)); }
+  else if (m.seasonYear && m.season) {
+    year = m.seasonYear; season = { WINTER: '冬', SPRING: '春', SUMMER: '夏', FALL: '秋' }[m.season] || null;
+  }
+  return { title, url: m.siteUrl || '', date, time, year, season, format: m.format || '' };
+}
+async function doSearch() {
+  const q = $('#searchInput').value.trim();
+  if (!q) return;
+  const st = $('#searchStatus'), ul = $('#searchResults');
+  st.textContent = '検索中…'; ul.innerHTML = '';
+  try {
+    const list = (await searchAniList(q)).map(parseAniResult);
+    searchResultsData = list;
+    st.textContent = list.length ? '候補をタップすると下のフォームに入力されます' : '見つかりませんでした。手動で入力できます。';
+    ul.innerHTML = list.map((r, i) => {
+      const when = r.year && r.season ? seasonLabel(r.year, r.season) : '時期不明';
+      const info = [when, r.date ? `初回 ${r.date}${r.time ? ' ' + r.time : ''}` : '', r.format].filter(Boolean).join(' ・ ');
+      return `<li><button type="button" data-ridx="${i}">${esc(r.title)}<small>${esc(info)}</small></button></li>`;
+    }).join('');
+  } catch (e) {
+    st.textContent = '検索に失敗しました。通信状況を確認するか、手動で入力してください。';
+  }
+}
+function applySearchResult(i) {
+  const r = searchResultsData[i]; if (!r) return;
+  $('#fTitle').value = r.title;
+  if (r.url && !$('#fUrl').value) $('#fUrl').value = r.url;
+  if (r.date) $('#fDate').value = r.date;
+  if (r.time) $('#fTime').value = r.time;
+  if (r.year) $('#fYear').value = r.year;
+  if (r.season) $('#fSeason').value = r.season;
+  updateWeekdayField();
+  $('#searchResults').innerHTML = '';
+  $('#searchStatus').textContent = '入力しました。配信場所・URLなどを確認して保存してください。';
+  $('#animeForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function saveAnimeForm(e) {
+  e.preventDefault();
+  const data = {
+    year: parseInt($('#fYear').value),
+    season: $('#fSeason').value,
+    title: $('#fTitle').value.trim(),
+    url: $('#fUrl').value.trim(),
+    status: ($('#fStatusSeg input:checked') || {}).value || '○',
+    airDate: $('#fDate').value,
+    airTime: $('#fTime').value,
+    mediaId: $('#fMedia').value,
+    watched: Math.max(0, parseInt($('#fWatched').value) || 0),
+  };
+  if (!data.title || !data.year) return;
+  if (data.url && !safeUrl(data.url)) { toast('URLは http:// か https:// で始めてください'); return; }
+  if (editingId) {
+    const a = animeById(editingId); if (!a) return;
+    Object.assign(a, data);
+  } else {
+    state.anime.push({ id: uid(), ...data, schedule: null });
+  }
+  ensureSeason(data.year, data.season);
+  state.current = { year: data.year, season: data.season };
+  save(); closeSheets(); render();
+  toast('保存しました');
+}
+
+/* ========== 時間割り登録シート ========== */
+let schedId = null;
+function openScheduleSheet(id) {
+  const a = animeById(id); if (!a) return;
+  schedId = id;
+  $('#schedTitle').textContent = a.title;
+  const day = a.schedule ? a.schedule.day : (weekdayIdx(a.airDate) ?? todayIdx());
+  const r = $(`#schedDays input[value="${day}"]`); if (r) r.checked = true;
+  $('#schedTime').value = a.schedule ? a.schedule.time : a.airTime;
+  const m = mediaOf(a.mediaId);
+  $('#schedMedia').innerHTML = m
+    ? `配信場所: ${chipHtml(m)}（時間割りでこの色になります）`
+    : '配信場所が未設定です。編集で設定すると色分けされます。';
+  $('#schedRemove').hidden = !a.schedule;
+  openSheet('scheduleSheet');
+}
+function saveSchedule() {
+  const a = animeById(schedId); if (!a) return;
+  const d = $('#schedDays input:checked');
+  a.schedule = { day: d ? +d.value : todayIdx(), time: $('#schedTime').value };
+  save(); closeSheets(); render();
+  toast(`時間割りに登録しました（${DAYS[a.schedule.day]}曜）`);
+}
+function removeSchedule() {
+  const a = animeById(schedId); if (!a) return;
+  a.schedule = null;
+  save(); closeSheets(); render();
+  toast('時間割りから外しました');
+}
+
+/* ========== クール追加 ========== */
+function openSeasonSheet() {
+  const list = allSeasons();
+  let y = state.current.year, s = SEASONS.indexOf(state.current.season) + 1;
+  if (list.length) {
+    const top = list[0];
+    y = top.year; s = SEASONS.indexOf(top.season) + 1;
+  }
+  if (s > 3) { s = 0; y += 1; }
+  $('#sYear').value = y;
+  $('#sSeason').value = SEASONS[s];
+  openSheet('seasonSheet');
+}
+function addSeason() {
+  const y = parseInt($('#sYear').value), s = $('#sSeason').value;
+  if (!y || !SEASONS.includes(s)) return;
+  ensureSeason(y, s);
+  state.current = { year: y, season: s };
+  save(); closeSheets(); render();
+}
+
+/* ========== 配信場所管理 ========== */
+function renderMediaSheet() {
+  $('#mediaRows').innerHTML = state.media.length
+    ? state.media.map(m => `<div class="media-row" data-mid="${m.id}">
+        <input type="color" value="${m.color}" data-mfield="color" aria-label="色">
+        <input type="text" value="${esc(m.name)}" data-mfield="name" aria-label="名前" autocomplete="off">
+        <button type="button" class="cbtn danger-text" data-mdel>削除</button>
+      </div>`).join('')
+    : '<p class="hint">配信場所がありません。下から追加してください。</p>';
+}
+function onMediaChange(e) {
+  const input = e.target.closest('[data-mfield]'); if (!input) return;
+  const m = mediaOf(input.closest('.media-row').dataset.mid); if (!m) return;
+  if (input.dataset.mfield === 'name') {
+    const v = input.value.trim();
+    if (!v) { input.value = m.name; return; }
+    m.name = v;
+  } else {
+    m.color = input.value;
+  }
+  save(); render();
+}
+function onMediaClick(e) {
+  const del = e.target.closest('[data-mdel]'); if (!del) return;
+  const m = mediaOf(del.closest('.media-row').dataset.mid); if (!m) return;
+  const used = state.anime.filter(a => a.mediaId === m.id).length;
+  if (!confirm(`「${m.name}」を削除しますか？${used ? `\n（${used}件のアニメの配信場所が未設定になります）` : ''}`)) return;
+  state.media = state.media.filter(x => x.id !== m.id);
+  state.anime.forEach(a => { if (a.mediaId === m.id) a.mediaId = ''; });
+  save(); renderMediaSheet(); render();
+}
+function addMedia() {
+  const input = $('#newMediaName');
+  const name = input.value.trim();
+  if (!name) return;
+  state.media.push({ id: uid(), name, color: PALETTE[state.media.length % PALETTE.length] });
+  input.value = '';
+  save(); renderMediaSheet(); render();
+}
+
+/* ========== 設定・バックアップ ========== */
+function openSettings() {
+  $('#lastExport').textContent = state.lastExport
+    ? `最終書き出し: ${new Date(state.lastExport).toLocaleString('ja-JP')}`
+    : 'まだ書き出していません。';
+  openSheet('settingsSheet');
+}
+async function exportData() {
+  const now = new Date();
+  state.lastExport = now.toISOString();
+  save();
+  const json = JSON.stringify(state, null, 2);
+  const name = `anime-timetable-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}.json`;
+  try {
+    const file = new File([json], name, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: name });
+      toast('書き出しました'); return;
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+  }
+  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast('書き出しました');
+}
+async function importData(e) {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    const obj = JSON.parse(await f.text());
+    if (!obj || !Array.isArray(obj.anime)) throw new Error('format');
+    if (!confirm(`${obj.anime.length}件のアニメを含むデータを読み込みます。\n現在のデータは置き換えられます。よろしいですか？`)) return;
+    state = normalize(obj);
+    save(); closeSheets(); render();
+    toast('読み込みました');
+  } catch (err) {
+    toast('読み込めませんでした（ファイル形式が違います）');
+  }
+}
+function deleteSeasonData() {
+  const { year, season } = state.current;
+  const n = animeInCurrent().length;
+  if (!confirm(`${seasonLabel(year, season)}の記録（${n}件）をすべて削除します。元に戻せません。よろしいですか？`)) return;
+  state.anime = state.anime.filter(a => !(a.year === year && a.season === season));
+  state.seasons = state.seasons.filter(k => k !== seasonKey(year, season));
+  const rest = allSeasons().filter(s => !(s.year === year && s.season === season));
+  state.current = rest[0] ? { year: rest[0].year, season: rest[0].season } : currentSeasonNow();
+  save(); closeSheets(); render();
+  toast('削除しました');
+}
+
+/* ========== イベント ========== */
+function bindEvents() {
+  // ビュー切替
+  $$('.view-tabs button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+
+  // クール
+  $('#seasonSelect').addEventListener('change', e => {
+    const [y, s] = e.target.value.split('-');
+    state.current = { year: +y, season: s };
+    save(); render();
+  });
+  $('#addSeasonBtn').addEventListener('click', openSeasonSheet);
+  $('#seasonAddBtn').addEventListener('click', addSeason);
+
+  // シートの開閉
+  $('#fab').addEventListener('click', () => openAnimeSheet(null));
+  $('#menuBtn').addEventListener('click', openSettings);
+  $('#backdrop').addEventListener('click', closeSheets);
+  $$('[data-close]').forEach(b => b.addEventListener('click', closeSheets));
+
+  // カード・スロット内の操作（話数・編集・時間割り）
+  document.addEventListener('click', e => {
+    const btn = e.target.closest('[data-act]'); if (!btn) return;
+    const host = btn.closest('[data-id]'); if (!host) return;
+    const id = host.dataset.id, a = animeById(id); if (!a) return;
+    switch (btn.dataset.act) {
+      case 'inc': a.watched += 1; save(); updateCounts(id); break;
+      case 'dec': if (a.watched > 0) { a.watched -= 1; save(); updateCounts(id); } break;
+      case 'edit': openAnimeSheet(id); break;
+      case 'schedule': openScheduleSheet(id); break;
+    }
+  });
+
+  // 時間割り: タブとスワイプ
+  $('#dayTabs').addEventListener('click', e => {
+    const b = e.target.closest('.day-tab'); if (!b) return;
+    const p = $('#dayPager');
+    dayIdx = +b.dataset.day; updateDayTabs();
+    p.scrollTo({ left: dayIdx * p.clientWidth, behavior: 'smooth' });
+  });
+  let ticking = false;
+  const pager = $('#dayPager');
+  pager.addEventListener('scroll', () => {
+    if (ticking) return; ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      const w = pager.clientWidth; if (!w) return;
+      const i = Math.max(0, Math.min(6, Math.round(pager.scrollLeft / w)));
+      if (i !== dayIdx) { dayIdx = i; updateDayTabs(); }
+    });
+  });
+  window.addEventListener('resize', alignPager);
+
+  // 登録フォーム
+  $('#animeForm').addEventListener('submit', saveAnimeForm);
+  $('#fDate').addEventListener('change', () => {
+    const v = $('#fDate').value;
+    updateWeekdayField();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+      $('#fYear').value = +v.slice(0, 4);
+      $('#fSeason').value = seasonOfMonth(+v.slice(5, 7));
+    }
+  });
+  $('#deleteBtn').addEventListener('click', () => {
+    const a = animeById(editingId); if (!a) return;
+    if (!confirm(`「${a.title}」を削除しますか？`)) return;
+    state.anime = state.anime.filter(x => x.id !== editingId);
+    save(); closeSheets(); render(); toast('削除しました');
+  });
+  $('#searchBtn').addEventListener('click', doSearch);
+  $('#searchInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } });
+  $('#searchResults').addEventListener('click', e => {
+    const b = e.target.closest('[data-ridx]'); if (b) applySearchResult(+b.dataset.ridx);
+  });
+
+  // 時間割り登録
+  $('#schedSave').addEventListener('click', saveSchedule);
+  $('#schedRemove').addEventListener('click', removeSchedule);
+
+  // 配信場所
+  $('#openMediaBtn').addEventListener('click', () => { renderMediaSheet(); openSheet('mediaSheet'); });
+  $('#mediaRows').addEventListener('change', onMediaChange);
+  $('#mediaRows').addEventListener('click', onMediaClick);
+  $('#newMediaBtn').addEventListener('click', addMedia);
+  $('#newMediaName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addMedia(); } });
+
+  // バックアップ等
+  $('#exportBtn').addEventListener('click', exportData);
+  $('#importBtn').addEventListener('click', () => $('#importFile').click());
+  $('#importFile').addEventListener('change', importData);
+  $('#deleteSeasonBtn').addEventListener('click', deleteSeasonData);
+}
+
+/* ========== 初期化 ========== */
+function init() {
+  // 静的パーツの生成
+  const seasonOpts = SEASONS.map(s => `<option value="${s}">${s}</option>`).join('');
+  $('#fSeason').innerHTML = seasonOpts;
+  $('#sSeason').innerHTML = seasonOpts;
+  $('#fStatusSeg').innerHTML = STATUSES.map((s, i) =>
+    `<label><input type="radio" name="fStatus" value="${s}"${i === 0 ? ' checked' : ''}><span>${s} ${STATUS_LABEL[s]}</span></label>`).join('');
+  $('#schedDays').innerHTML = DAYS.map((d, i) =>
+    `<label><input type="radio" name="schedDay" value="${i}"><span>${d}</span></label>`).join('');
+
+  bindEvents();
+  render();
+
+  let v = 'list';
+  try { v = localStorage.getItem(VIEW_KEY) || 'list'; } catch (e) { /* ignore */ }
+  setView(v === 'timetable' ? 'timetable' : 'list');
+
+  // ブラウザによるデータ自動削除を起きにくくする（対応ブラウザのみ）
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+  // PWA
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+}
+init();
+})();
