@@ -90,6 +90,7 @@ function normalize(s) {
     streamTime: String(a.streamTime || ''),
     aniId: parseInt(a.aniId) || 0,
     ...pickMedia(a, mediaIds),
+    cover: safeUrl(a.cover),
     ended: !!a.ended,
     rating: Math.min(5, Math.max(0, parseInt(a.rating) || 0)),
     memo: String(a.memo || ''),
@@ -163,6 +164,9 @@ function titleHtml(a) {
   const u = safeUrl(a.url);
   return u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(a.title)}</a>` : esc(a.title);
 }
+function imgHtml(url, cls) {
+  return url ? `<img class="${cls}" src="${esc(url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
+}
 function chipHtml(m, channel) {
   if (!m) return '';
   const ch = m.id === TV_ID && channel ? `（${channel}）` : '';
@@ -223,7 +227,7 @@ function listItemHtml(a) {
     ? `<div class="card-note">${a.rating ? `<span class="stars-view">${'★'.repeat(a.rating)}${'☆'.repeat(5 - a.rating)}</span>` : ''}${a.memo ? `<p>${esc(a.memo)}</p>` : ''}</div>`
     : '';
   const schedLabel = done ? '終了（時間割りから除外）' : a.schedule ? `時間割り: ${DAYS[a.schedule.day]} ${esc(a.schedule.time || '--:--')}` : '＋時間割り';
-  return `<article class="card${off ? ' dim' : ''}" data-id="${a.id}">
+  return `<article class="card${off ? ' dim' : ''}${a.cover ? ' has-cover' : ''}" data-id="${a.id}">${imgHtml(a.cover, 'card-cover')}<div class="card-main">
     <div class="card-top">
       ${done ? '<span class="badge" data-s="終" title="終了">終</span>' : `<span class="badge" data-s="${a.status}" title="${STATUS_LABEL[a.status]}">${a.status}</span>`}
       <div class="card-title">${titleHtml(a)}</div>
@@ -237,7 +241,7 @@ function listItemHtml(a) {
         <button type="button" class="mini" data-act="edit">編集</button>
       </div>
     </div>
-  </article>`;
+  </div></article>`;
 }
 function renderList() {
   const items = animeInCurrent().sort(makeOrder(listSort));
@@ -258,6 +262,7 @@ function slotHtml(a) {
   const c = m ? m.color : '#9ca3af';
   return `<div class="slot" data-id="${a.id}" style="--c:${c};--c-bg:${c}1f">
     <div class="slot-time">${esc(a.schedule.time || '--:--')}</div>
+    ${imgHtml(a.cover, 'slot-cover')}
     <div class="slot-body">
       <div class="slot-title">${titleHtml(a)}</div>
       <div class="slot-sub">${chipHtml(m, a.channel) || '<span class="chip" style="--c:#9ca3af">配信場所未設定</span>'}</div>
@@ -308,6 +313,7 @@ function setView(v) {
 /* ========== 登録・編集シート ========== */
 let editingId = null;
 let pendingAniId = 0;
+let pendingCover = '';
 let formRating = 0;
 let searchResultsData = [];
 
@@ -341,6 +347,7 @@ function setStatusRadio(v) {
 function openAnimeSheet(id) {
   editingId = id || null;
   pendingAniId = 0;
+  pendingCover = '';
   const a = id ? animeById(id) : null;
   $('#animeSheetTitle').textContent = a ? 'アニメを編集' : 'アニメを登録';
   $('#searchBox').hidden = !!a;
@@ -389,7 +396,7 @@ async function anilistQuery(query, variables) {
   return json.data.Page.media;
 }
 async function searchAniList(q) {
-  const base = 'id season seasonYear format title{native romaji} startDate{year month day} externalLinks{url site type}';
+  const base = 'id season seasonYear format title{native romaji} startDate{year month day} externalLinks{url site type} coverImage{large}';
   const withSchedule = `query($s:String){Page(perPage:10){media(search:$s,type:ANIME,sort:SEARCH_MATCH){${base} airingSchedule(perPage:1){nodes{episode airingAt}}}}}`;
   const plain = `query($s:String){Page(perPage:10){media(search:$s,type:ANIME,sort:SEARCH_MATCH){${base}}}}`;
   try { return await anilistQuery(withSchedule, { s: q }); }
@@ -411,7 +418,7 @@ function parseAniResult(m) {
   }
   const links = Array.isArray(m.externalLinks) ? m.externalLinks : [];
   const official = links.find(l => l && /^official\s*site$/i.test(l.site || '') && safeUrl(l.url));
-  return { id: m.id, title, url: official ? official.url : '', date, time, year, season, format: m.format || '' };
+  return { id: m.id, title, url: official ? official.url : '', date, time, year, season, format: m.format || '', cover: (m.coverImage && m.coverImage.large) || '' };
 }
 async function doSearch() {
   const q = $('#searchInput').value.trim();
@@ -434,6 +441,7 @@ async function doSearch() {
 function applySearchResult(i) {
   const r = searchResultsData[i]; if (!r) return;
   pendingAniId = r.id || 0;
+  pendingCover = r.cover || '';
   $('#fTitle').value = r.title;
   $('#fUrl').value = r.url; // 公式サイトのみ。無い場合は空にする
   if (r.date) $('#fDate').value = r.date;
@@ -475,6 +483,7 @@ function saveAnimeForm(e) {
   }
   data.channel = data.mediaId === TV_ID ? $('#fChannel').value.trim() : '';
   if (pendingAniId) data.aniId = pendingAniId;
+  if (pendingCover) data.cover = safeUrl(pendingCover);
   if (editingId) {
     const a = animeById(editingId); if (!a) return;
     Object.assign(a, data);
@@ -488,10 +497,10 @@ function saveAnimeForm(e) {
 }
 
 /* ========== 作品ピッカー（クールの一覧から選ぶ） ========== */
-const SEASON_CACHE_KEY = 'animeTimetable.seasonCache.v1';
+const SEASON_CACHE_KEY = 'animeTimetable.seasonCache.v2';
 const ANI_SEASON = { '冬': 'WINTER', '春': 'SPRING', '夏': 'SUMMER', '秋': 'FALL' };
 const FORMAT_LABEL = { TV: 'TV', TV_SHORT: 'TVショート', ONA: '配信', MOVIE: '映画', OVA: 'OVA', SPECIAL: '特別編', MUSIC: '音楽' };
-const pick = { items: [], selected: new Set(), loading: false };
+const pick = { items: [], selected: new Set(), open: new Set(), loading: false };
 const carry = { selected: new Set() };
 
 function readCache() {
@@ -518,26 +527,47 @@ async function anilistPage(query, variables) {
   if (!res.ok || !json || json.errors) { const err = new Error('anilist ' + res.status); err.status = res.status; throw err; }
   return json.data.Page;
 }
+function trailerUrl(t) {
+  if (!t || !t.id) return '';
+  const id = encodeURIComponent(t.id);
+  if (t.site === 'youtube') return `https://www.youtube.com/watch?v=${id}`;
+  if (t.site === 'dailymotion') return `https://www.dailymotion.com/video/${id}`;
+  return '';
+}
 function parseSeasonItem(m) {
   const r = parseAniResult(m);
   const t = m.title || {};
+  const links = Array.isArray(m.externalLinks) ? m.externalLinks : [];
+  const x = links.find(l => l && /^(twitter|x)$/i.test(l.site || '') && safeUrl(l.url));
+  const studios = ((m.studios && m.studios.nodes) || []).map(s => s && s.name).filter(Boolean);
+  const edges = (m.relations && m.relations.edges) || [];
   return {
     id: m.id, title: r.title, url: r.url, date: r.date, time: r.time, format: r.format,
     alt: [t.native, t.romaji, t.english].filter(Boolean).join(' '),
+    cover: safeUrl(r.cover), thumb: safeUrl(m.coverImage && m.coverImage.medium) || safeUrl(r.cover),
+    studio: studios.slice(0, 2).join('・'),
+    sequel: edges.some(e => e && e.relationType === 'PREQUEL'),
+    pv: trailerUrl(m.trailer), x: x ? x.url : '',
   };
 }
 async function fetchSeasonList(year, season, onProgress) {
-  const base = 'id season seasonYear format title{native romaji english} startDate{year month day} externalLinks{url site}';
-  const q = withSched => `query($y:Int,$s:MediaSeason,$p:Int){Page(page:$p,perPage:25){pageInfo{hasNextPage} media(season:$s,seasonYear:$y,type:ANIME,sort:POPULARITY_DESC){${base}${withSched ? ' airingSchedule(perPage:1){nodes{episode airingAt}}' : ''}}}}`;
-  let withSched = true;
+  const core = 'id season seasonYear format title{native romaji english} startDate{year month day} externalLinks{url site} coverImage{medium large}';
+  const extras = ' studios(isMain:true){nodes{name}} relations{edges{relationType}} trailer{id site}';
+  const sched = ' airingSchedule(perPage:1){nodes{episode airingAt}}';
+  // 取得に失敗したら、項目を減らして順に再試行する（全部入り → スタジオ等なし → 最小）
+  const levels = [core + extras + sched, core + sched, core];
+  const q = f => `query($y:Int,$s:MediaSeason,$p:Int){Page(page:$p,perPage:20){pageInfo{hasNextPage} media(season:$s,seasonYear:$y,type:ANIME,sort:POPULARITY_DESC){${f}}}}`;
+  let lv = 0;
   const map = new Map();
-  for (let page = 1; page <= 10; page++) {
+  for (let page = 1; page <= 12; page++) {
     const vars = { y: year, s: ANI_SEASON[season], p: page };
     let data;
-    try { data = await anilistPage(q(withSched), vars); }
-    catch (e) {
-      if (withSched && page === 1 && e.status !== 429) { withSched = false; data = await anilistPage(q(false), vars); }
-      else throw e;
+    for (;;) {
+      try { data = await anilistPage(q(levels[lv]), vars); break; }
+      catch (e) {
+        if (page === 1 && e.status !== 429 && lv < levels.length - 1) { lv++; continue; }
+        throw e;
+      }
     }
     data.media.forEach(m => { if (!map.has(m.id)) map.set(m.id, parseSeasonItem(m)); });
     if (onProgress) onProgress(map.size);
@@ -566,7 +596,7 @@ function pickVisible() {
 function pickInfo(it) {
   const w = weekdayIdx(it.date);
   const when = it.date ? `初回 ${fmtMD(it.date)}（${DAYS[w]}）${it.time ? ' ' + it.time : ''}` : '初回放送日未定';
-  return [when, FORMAT_LABEL[it.format] || it.format].filter(Boolean).join(' ・ ');
+  return [when, it.studio, FORMAT_LABEL[it.format] || it.format].filter(Boolean).join(' ・ ');
 }
 function updatePickCount() {
   const n = pick.items.filter(it => pick.selected.has(it.id) && !isRegistered(it)).length;
@@ -580,11 +610,23 @@ function renderPicker() {
     ? list.map(it => {
         const done = isRegistered(it);
         const sel = pick.selected.has(it.id);
-        return `<label class="pick-item${done ? ' done' : ''}">
-          <input type="checkbox" data-pid="${it.id}"${done ? ' checked disabled' : sel ? ' checked' : ''}>
-          <span class="pick-main"><b>${esc(it.title)}</b><small>${esc(pickInfo(it))}</small></span>
-          ${done ? '<em class="pick-badge">登録済み</em>' : ''}
-        </label>`;
+        const open = pick.open.has(it.id);
+        const links = [['公式サイト', it.url], ['PV', it.pv], ['公式X', it.x]].filter(l => l[1]);
+        const detail = links.length
+          ? links.map(([n, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${n}</a>`).join('')
+          : '<span class="hint">リンク情報がありません</span>';
+        return `<div class="pick-card${done ? ' done' : ''}">
+          <div class="pick-top">
+            <label class="pick-row">
+              <input type="checkbox" data-pid="${it.id}"${done ? ' checked disabled' : sel ? ' checked' : ''}>
+              ${imgHtml(it.thumb, 'thumb')}
+              <span class="pick-main"><b>${esc(it.title)}${it.sequel ? '<span class="tag">続編</span>' : ''}</b><small>${esc(pickInfo(it))}</small></span>
+              ${done ? '<em class="pick-badge">登録済み</em>' : ''}
+            </label>
+            <button type="button" class="pick-more" data-more="${it.id}" aria-expanded="${open}">${open ? '閉じる' : '詳細'}</button>
+          </div>
+          <div class="pick-detail"${open ? '' : ' hidden'}>${detail}</div>
+        </div>`;
       }).join('')
     : `<p class="empty">${pick.loading ? '' : pick.items.length ? '条件に合う作品がありません。' : 'このクールの作品が見つかりませんでした。'}</p>`;
   updatePickCount();
@@ -624,6 +666,7 @@ async function loadPickList(force) {
 function openPicker() {
   pick.items = [];
   pick.selected.clear();
+  pick.open.clear();
   $('#pickSearch').value = '';
   $('#pickerTitle').textContent = `${seasonLabel(state.current.year, state.current.season)}のアニメを選ぶ`;
   openSheet('pickerSheet');
@@ -636,7 +679,7 @@ function registerPicked() {
   if (!chosen.length) return;
   chosen.forEach(it => state.anime.push({
     id: uid(), year, season, title: it.title, url: it.url, status: '○',
-    airDate: it.date, airTime: it.time, watched: 0, schedule: null, aniId: it.id,
+    airDate: it.date, airTime: it.time, watched: 0, schedule: null, aniId: it.id, cover: it.cover || '',
   }));
   ensureSeason(year, season);
   save(); closeSheets(); render();
@@ -694,7 +737,7 @@ function carryRegister() {
   chosen.forEach(a => state.anime.push({
     id: uid(), year, season, title: a.title, url: a.url, status: '○',
     airDate: a.airDate, airTime: a.airTime, streamDate: a.streamDate, streamTime: a.streamTime, mediaId: a.mediaId || '', channel: a.channel || '', watched: a.watched,
-    schedule: a.schedule ? { ...a.schedule } : null, aniId: a.aniId || 0,
+    schedule: a.schedule ? { ...a.schedule } : null, aniId: a.aniId || 0, cover: a.cover || '',
   }));
   ensureSeason(year, season);
   save(); closeSheets(); render();
@@ -711,6 +754,15 @@ function bindPicker() {
     const id = +c.dataset.pid;
     if (c.checked) pick.selected.add(id); else pick.selected.delete(id);
     updatePickCount();
+  });
+  $('#pickList').addEventListener('click', e => {
+    const b = e.target.closest('[data-more]'); if (!b) return;
+    const id = +b.dataset.more;
+    const open = !pick.open.has(id);
+    if (open) pick.open.add(id); else pick.open.delete(id);
+    b.setAttribute('aria-expanded', open);
+    b.textContent = open ? '閉じる' : '詳細';
+    b.closest('.pick-card').querySelector('.pick-detail').hidden = !open;
   });
   $('#pickAdd').addEventListener('click', registerPicked);
   $('#pickOther').addEventListener('click', () => openAnimeSheet(null));

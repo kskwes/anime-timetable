@@ -163,3 +163,18 @@ textarea{width:100%;font-family:inherit;font-size:16px;padding:10px 12px;border:
 .card-note{margin:6px 0 0 40px;font-size:13px}
 .stars-view{color:#f59e0b;letter-spacing:1px}
 .card-note p{margin:2px 0 0;color:var(--sub);white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+
+.tag{display:inline-block;margin-left:6px;font-size:10px;font-weight:700;color:#fff;background:#8b5cf6;border-radius:4px;padding:1px 5px;vertical-align:2px}
+.pick-card{border-bottom:1px solid var(--line);padding:8px 0}
+.pick-card.done{opacity:.5}
+.pick-top{display:flex;align-items:center;gap:6px}
+.pick-row{flex:1;min-width:0;display:flex;gap:10px;align-items:center;cursor:pointer}
+.pick-row input{flex:none;width:22px;height:22px}
+.thumb{flex:none;width:44px;height:62px;object-fit:cover;border-radius:6px;background:#e5e7eb}
+.pick-more{flex:none;border:1px solid var(--line);background:#fff;border-radius:10px;padding:6px 10px;font-size:12px;color:var(--sub);cursor:pointer;min-height:36px}
+.pick-detail{display:flex;flex-wrap:wrap;gap:8px;padding:8px 0 2px 32px}
+.pick-detail a{border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;text-decoration:none;background:#f7f8fc}
+.card.has-cover{display:flex;gap:10px;align-items:flex-start}
+.card-main{flex:1;min-width:0}
+.card-cover{flex:none;width:56px;height:80px;object-fit:cover;border-radius:8px;background:#e5e7eb}
+.slot-cover{flex:none;width:44px;height:62px;object-fit:cover;border-radius:6px;background:#e5e7eb}
