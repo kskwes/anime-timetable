@@ -90,6 +90,9 @@ function normalize(s) {
     streamTime: String(a.streamTime || ''),
     aniId: parseInt(a.aniId) || 0,
     ...pickMedia(a, mediaIds),
+    ended: !!a.ended,
+    rating: Math.min(5, Math.max(0, parseInt(a.rating) || 0)),
+    memo: String(a.memo || ''),
     watched: Math.max(0, parseInt(a.watched) || 0),
     schedule: normSchedule(a),
   }));
@@ -192,8 +195,9 @@ function sortKey(a, mode) {
 }
 function makeOrder(mode) {
   return (a, b) => {
-    const ax = a.status === '×' ? 1 : 0, bx = b.status === '×' ? 1 : 0;
-    if (ax !== bx) return ax - bx;
+    const grp = x => x.status === '×' ? 2 : x.ended ? 1 : 0; // 放送中 → 終了 → ×
+    const ga = grp(a), gb = grp(b);
+    if (ga !== gb) return ga - gb;
     const ka = sortKey(a, mode), kb = sortKey(b, mode);
     if (ka[0] !== kb[0]) return ka[0] < kb[0] ? -1 : 1;
     if (ka[1] !== kb[1]) return ka[1] < kb[1] ? -1 : 1;
@@ -214,17 +218,22 @@ function listItemHtml(a) {
     ? `配信 ${a.streamDate ? fmtMD(a.streamDate) + (sw !== null ? `（${DAYS[sw]}）` : '') : ''}${a.streamTime ? ' ' + esc(a.streamTime) : ''}`
     : '';
   const off = a.status === '×';
-  const schedLabel = a.schedule ? `時間割り: ${DAYS[a.schedule.day]} ${esc(a.schedule.time || '--:--')}` : '＋時間割り';
+  const done = a.ended && !off;
+  const extra = (a.rating || a.memo)
+    ? `<div class="card-note">${a.rating ? `<span class="stars-view">${'★'.repeat(a.rating)}${'☆'.repeat(5 - a.rating)}</span>` : ''}${a.memo ? `<p>${esc(a.memo)}</p>` : ''}</div>`
+    : '';
+  const schedLabel = done ? '終了（時間割りから除外）' : a.schedule ? `時間割り: ${DAYS[a.schedule.day]} ${esc(a.schedule.time || '--:--')}` : '＋時間割り';
   return `<article class="card${off ? ' dim' : ''}" data-id="${a.id}">
     <div class="card-top">
-      <span class="badge" data-s="${a.status}" title="${STATUS_LABEL[a.status]}">${a.status}</span>
+      ${done ? '<span class="badge" data-s="終" title="終了">終</span>' : `<span class="badge" data-s="${a.status}" title="${STATUS_LABEL[a.status]}">${a.status}</span>`}
       <div class="card-title">${titleHtml(a)}</div>
     </div>
     <div class="card-meta"><span>${air}</span>${strm ? `<span>${strm}</span>` : ''}${chipHtml(sm, a.channel)}</div>
+    ${extra}
     <div class="card-bottom">
       ${counterHtml(a)}
       <div class="card-actions">
-        <button type="button" class="mini${a.schedule && !off ? ' on' : ''}" data-act="schedule"${off ? ' disabled' : ''}>${schedLabel}</button>
+        <button type="button" class="mini${a.schedule && !off && !done ? ' on' : ''}" data-act="schedule"${off || done ? ' disabled' : ''}>${schedLabel}</button>
         <button type="button" class="mini" data-act="edit">編集</button>
       </div>
     </div>
@@ -232,9 +241,10 @@ function listItemHtml(a) {
 }
 function renderList() {
   const items = animeInCurrent().sort(makeOrder(listSort));
-  const c = s => items.filter(a => a.status === s).length;
+  const c = s => items.filter(a => a.status === s && (s === '×' || !a.ended)).length;
+  const ended = items.filter(a => a.ended && a.status !== '×').length;
   $('#listSummary').textContent = items.length
-    ? `全${items.length}作品　○ ${c('○')}　△ ${c('△')}　× ${c('×')}`
+    ? `全${items.length}作品　○ ${c('○')}　△ ${c('△')}　× ${c('×')}　終了 ${ended}`
     : '';
   $('#animeList').innerHTML = items.length
     ? items.map(listItemHtml).join('')
@@ -260,21 +270,22 @@ function updateDayTabs() {
 }
 function alignPager() {
   const p = $('#dayPager');
-  if (p.clientWidth) p.scrollLeft = dayIdx * p.clientWidth;
+  if (p.clientWidth) p.scrollLeft = (dayIdx + 1) * p.clientWidth;
 }
 function renderTimetable() {
-  const items = animeInCurrent().filter(a => a.schedule && a.status !== '×');
+  const items = animeInCurrent().filter(a => a.schedule && a.status !== '×' && !a.ended);
   const byDay = DAYS.map((_, d) => items
     .filter(a => a.schedule.day === d)
     .sort((a, b) => (a.schedule.time || '99:99').localeCompare(b.schedule.time || '99:99') || a.title.localeCompare(b.title, 'ja')));
   $('#dayTabs').innerHTML = DAYS.map((n, d) =>
     `<button type="button" class="day-tab${d === todayIdx() ? ' today' : ''}" data-day="${d}">${n}${byDay[d].length ? `<i>${byDay[d].length}</i>` : ''}</button>`).join('');
   $('#legend').innerHTML = state.media.map(m => chipHtml(m)).join('');
-  $('#dayPager').innerHTML = byDay.map((list, d) =>
-    `<div class="day-pane" data-day="${d}">
+  const paneHtml = d => `<div class="day-pane" data-day="${d}">
       <h3 class="pane-title">${DAYS[d]}曜日${d === todayIdx() ? '<span class="today-mark">今日</span>' : ''}</h3>
-      ${list.length ? list.map(slotHtml).join('') : '<p class="empty-day">この曜日の予定はありません</p>'}
-    </div>`).join('');
+      ${byDay[d].length ? byDay[d].map(slotHtml).join('') : '<p class="empty-day">この曜日の予定はありません</p>'}
+    </div>`;
+  // 日(複製) → 月〜日 → 月(複製)。端の複製までスワイプしたら、反対側の本物へ瞬時にジャンプする
+  $('#dayPager').innerHTML = [6, 0, 1, 2, 3, 4, 5, 6, 0].map(paneHtml).join('');
   updateDayTabs();
   alignPager();
 }
@@ -297,6 +308,7 @@ function setView(v) {
 /* ========== 登録・編集シート ========== */
 let editingId = null;
 let pendingAniId = 0;
+let formRating = 0;
 let searchResultsData = [];
 
 function fillMediaSelect(selectedId) {
@@ -316,6 +328,12 @@ function updateWeekdayField() {
   $('#fWeekday').value = w === null ? '—' : DAYS[w] + '曜日';
   const sw = weekdayIdx($('#fStreamDate').value);
   $('#fStreamWeekday').value = sw === null ? '—' : DAYS[sw] + '曜日';
+}
+function renderStars() {
+  $$('#fStars button').forEach(b => b.classList.toggle('on', +b.dataset.star <= formRating));
+}
+function setEndedRadio(v) {
+  const r = $(`#fEndedSeg input[value="${v ? 1 : 0}"]`); if (r) r.checked = true;
 }
 function setStatusRadio(v) {
   const r = $(`#fStatusSeg input[value="${v}"]`); if (r) r.checked = true;
@@ -343,6 +361,10 @@ function openAnimeSheet(id) {
   fillMediaSelect(a ? a.mediaId : '');
   $('#fChannel').value = a ? a.channel : '';
   $('#fWatched').value = a ? a.watched : 0;
+  setEndedRadio(a ? a.ended : false);
+  formRating = a ? a.rating : 0;
+  renderStars();
+  $('#fMemo').value = a ? a.memo : '';
   updateWeekdayField();
   openSheet('animeSheet');
 }
@@ -438,6 +460,9 @@ function saveAnimeForm(e) {
     streamTime: $('#fStreamTime').value,
     mediaId: $('#fMedia').value,
     watched: Math.max(0, parseInt($('#fWatched').value) || 0),
+    ended: (($('#fEndedSeg input:checked') || {}).value) === '1',
+    rating: formRating,
+    memo: $('#fMemo').value.trim(),
   };
   if (!data.title || !data.year) return;
   if (data.url && !safeUrl(data.url)) { toast('URLは http:// か https:// で始めてください'); return; }
@@ -627,7 +652,7 @@ function carrySourceItems() {
 function renderCarry(resetSelection) {
   const items = carrySourceItems();
   if (resetSelection) {
-    carry.selected = new Set(items.filter(a => a.status === '○' && !animeInCurrent().some(c => sameWork(c, a.aniId, a.title))).map(a => a.id));
+    carry.selected = new Set(items.filter(a => a.status === '○' && !a.ended && !animeInCurrent().some(c => sameWork(c, a.aniId, a.title))).map(a => a.id));
   }
   $('#carryList').innerHTML = items.length
     ? items.map(a => {
@@ -635,7 +660,7 @@ function renderCarry(resetSelection) {
         const sc = a.schedule ? `時間割り ${DAYS[a.schedule.day]} ${a.schedule.time || '--:--'}` : '時間割り未設定';
         return `<label class="pick-item${done || a.status === '×' ? ' done' : ''}">
           <input type="checkbox" data-cid="${a.id}"${done ? ' checked disabled' : carry.selected.has(a.id) ? ' checked' : ''}>
-          <span class="pick-main"><b>${esc(a.title)}</b><small>${a.status} ${STATUS_LABEL[a.status]} ・ ${a.watched}話まで ・ ${esc(sc)}</small></span>
+          <span class="pick-main"><b>${esc(a.title)}</b><small>${a.ended ? '終了' : a.status + ' ' + STATUS_LABEL[a.status]} ・ ${a.watched}話まで ・ ${esc(sc)}</small></span>
           ${done ? '<em class="pick-badge">登録済み</em>' : ''}
         </label>`;
       }).join('')
@@ -911,18 +936,23 @@ function bindEvents() {
     const b = e.target.closest('.day-tab'); if (!b) return;
     const p = $('#dayPager');
     dayIdx = +b.dataset.day; updateDayTabs();
-    p.scrollTo({ left: dayIdx * p.clientWidth, behavior: 'smooth' });
+    p.scrollTo({ left: (dayIdx + 1) * p.clientWidth, behavior: 'smooth' });
   });
-  let ticking = false;
   const pager = $('#dayPager');
+  let settleTimer;
+  const settle = () => {
+    const w = pager.clientWidth; if (!w) return;
+    const i = Math.round(pager.scrollLeft / w);
+    if (i <= 0) pager.scrollLeft = 7 * w;       // 先頭の複製（日）→ 本物の日
+    else if (i >= 8) pager.scrollLeft = w;      // 末尾の複製（月）→ 本物の月
+  };
   pager.addEventListener('scroll', () => {
-    if (ticking) return; ticking = true;
-    requestAnimationFrame(() => {
-      ticking = false;
-      const w = pager.clientWidth; if (!w) return;
-      const i = Math.max(0, Math.min(6, Math.round(pager.scrollLeft / w)));
-      if (i !== dayIdx) { dayIdx = i; updateDayTabs(); }
-    });
+    const w = pager.clientWidth; if (!w) return;
+    const i = Math.round(pager.scrollLeft / w);
+    const d = (i + 6) % 7;                      // 0→日, 1→月 … 7→日, 8→月
+    if (d !== dayIdx) { dayIdx = d; updateDayTabs(); }
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(settle, 120);
   });
   window.addEventListener('resize', alignPager);
 
@@ -947,6 +977,12 @@ function bindEvents() {
     if ($('#fMedia').value === MANUAL) $('#fMediaManual').focus();
   });
   $('#fStreamDate').addEventListener('change', updateWeekdayField);
+  $('#fStars').addEventListener('click', e => {
+    const b = e.target.closest('[data-star]'); if (!b) return;
+    const n = +b.dataset.star;
+    formRating = formRating === n ? 0 : n;
+    renderStars();
+  });
   $('#searchBtn').addEventListener('click', doSearch);
   $('#searchInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } });
   $('#searchResults').addEventListener('click', e => {
@@ -984,6 +1020,7 @@ function init() {
   $('#sSeason').innerHTML = seasonOpts;
   $('#fStatusSeg').innerHTML = STATUSES.map((s, i) =>
     `<label><input type="radio" name="fStatus" value="${s}"${i === 0 ? ' checked' : ''}><span>${s} ${STATUS_LABEL[s]}</span></label>`).join('');
+  $('#fStars').innerHTML = [1, 2, 3, 4, 5].map(n => `<button type="button" data-star="${n}" aria-label="星${n}">★</button>`).join('');
   $('#schedDays').innerHTML = DAYS.map((d, i) =>
     `<label><input type="radio" name="schedDay" value="${i}"><span>${d}</span></label>`).join('');
 

@@ -154,3 +154,12 @@ input[readonly]{background:#f6f7fa;color:var(--sub)}
 .list-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
 .list-head .summary{margin:0 4px;flex:1}
 .list-head select{width:auto;min-height:38px;padding:4px 10px;font-size:14px}
+
+.badge[data-s="終"]{background:#0ea5e9;font-size:14px}
+textarea{width:100%;font-family:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;resize:vertical}
+.stars{display:flex;gap:2px}
+.stars button{border:0;background:none;font-size:34px;line-height:1;color:#d1d5db;padding:2px 5px;cursor:pointer}
+.stars button.on{color:#f59e0b}
+.card-note{margin:6px 0 0 40px;font-size:13px}
+.stars-view{color:#f59e0b;letter-spacing:1px}
+.card-note p{margin:2px 0 0;color:var(--sub);white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}

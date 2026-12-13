@@ -109,6 +109,13 @@
       <div class="field"><span>継続</span>
         <div class="seg" id="fStatusSeg"></div>
       </div>
+      <div class="field"><span>放送状況</span>
+        <div class="seg" id="fEndedSeg">
+          <label><input type="radio" name="fEnded" value="0" checked><span>放送中</span></label>
+          <label><input type="radio" name="fEnded" value="1"><span>終了</span></label>
+        </div>
+        <p class="hint">「終了」にすると時間割りから外れます。</p>
+      </div>
 
       <div class="row2">
         <label class="field"><span>初回放送日</span><input id="fDate" type="date"></label>
@@ -127,6 +134,8 @@
       <label class="field" id="fChannelWrap" hidden><span>局（TV放送）</span><input id="fChannel" type="text" list="channelList" autocomplete="off" placeholder="選択、または直接入力"></label>
       <label class="field" id="fMediaManualWrap" hidden><span>配信場所の名前（手動入力）</span><input id="fMediaManual" type="text" autocomplete="off" placeholder="例: U-NEXT"></label>
       <label class="field"><span>視聴済み話数</span><input id="fWatched" type="number" inputmode="numeric" min="0" value="0"></label>
+      <div class="field"><span>評価（同じ星をもう一度押すと解除）</span><div class="stars" id="fStars"></div></div>
+      <label class="field"><span>感想・メモ</span><textarea id="fMemo" rows="3" placeholder="例: 最終回まで完走、2期に期待"></textarea></label>
 
       <div class="form-actions">
         <button id="deleteBtn" type="button" class="btn danger" hidden>削除</button>
