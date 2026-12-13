@@ -72,6 +72,17 @@
   <div class="sheet-foot"><button id="pickAdd" type="button" class="btn primary" disabled>選択した作品を登録</button></div>
 </section>
 
+<!-- 登録済みの作品の画像を取得 -->
+<section id="coverSheet" class="sheet tall" hidden>
+  <div class="sheet-head"><h2>画像を取得</h2><button type="button" class="icon-btn" data-close aria-label="閉じる">✕</button></div>
+  <div class="sheet-body">
+    <p id="cvStatus" class="hint"></p>
+    <div id="cvList"></div>
+    <p id="cvMissing" class="hint"></p>
+  </div>
+  <div class="sheet-foot"><button id="cvApply" type="button" class="btn primary" disabled>適用</button></div>
+</section>
+
 <!-- 前のクールから引き継ぐ -->
 <section id="carrySheet" class="sheet tall" hidden>
   <div class="sheet-head"><h2>前のクールから引き継ぐ</h2><button type="button" class="icon-btn" data-close aria-label="閉じる">✕</button></div>
@@ -201,6 +212,7 @@
   <div class="sheet-head"><h2>設定</h2><button type="button" class="icon-btn" data-close aria-label="閉じる">✕</button></div>
   <div class="sheet-body">
     <button id="openMediaBtn" type="button" class="btn block">配信場所を管理</button>
+    <button id="fetchCoversBtn" type="button" class="btn block">登録済みの作品の画像を取得</button>
 
     <h3 class="sub-h">バックアップ</h3>
     <p class="hint">データはこの端末のブラウザ内に保存されています。機種変更やデータ消失に備えて、ときどき書き出しておくと安心です。</p>

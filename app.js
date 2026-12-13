@@ -517,7 +517,7 @@ const foldText = s => String(s || '').normalize('NFKC').toLowerCase()
   .replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
 const isTvFormat = f => f === 'TV' || f === 'TV_SHORT';
 
-async function anilistPage(query, variables) {
+async function anilistData(query, variables) {
   const res = await fetch('https://graphql.anilist.co', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -525,8 +525,9 @@ async function anilistPage(query, variables) {
   });
   const json = await res.json().catch(() => null);
   if (!res.ok || !json || json.errors) { const err = new Error('anilist ' + res.status); err.status = res.status; throw err; }
-  return json.data.Page;
+  return json.data;
 }
+const anilistPage = async (query, variables) => (await anilistData(query, variables)).Page;
 function trailerUrl(t) {
   if (!t || !t.id) return '';
   const id = encodeURIComponent(t.id);
@@ -774,6 +775,145 @@ function bindPicker() {
     updateCarryCount();
   });
   $('#carryAdd').addEventListener('click', carryRegister);
+}
+
+/* ========== 登録済みの作品の画像を取得 ========== */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const cv = { groups: [], running: false };
+const CV_FIELDS = 'id title{native romaji english} startDate{year} format coverImage{medium large}';
+
+function cvCand(m) {
+  const t = m.title || {};
+  return {
+    id: m.id,
+    title: t.native || t.romaji || t.english || '',
+    alts: [t.native, t.romaji, t.english].filter(Boolean),
+    year: (m.startDate && m.startDate.year) || '',
+    format: FORMAT_LABEL[m.format] || m.format || '',
+    thumb: safeUrl(m.coverImage && m.coverImage.medium),
+    cover: safeUrl(m.coverImage && m.coverImage.large),
+  };
+}
+// 作品番号のある作品：番号で一括取得して、そのまま付ける（確実なので確認なし）
+async function cvPhaseA(list) {
+  const ids = [...new Set(list.map(a => a.aniId))];
+  let applied = 0;
+  for (let i = 0; i < ids.length; i += 50) {
+    const page = await anilistPage('query($ids:[Int]){Page(perPage:50){media(id_in:$ids,type:ANIME){id coverImage{large}}}}', { ids: ids.slice(i, i + 50) });
+    page.media.forEach(m => {
+      const url = safeUrl(m.coverImage && m.coverImage.large); if (!url) return;
+      state.anime.forEach(a => { if (a.aniId === m.id && !a.cover) { a.cover = url; applied++; } });
+    });
+    save();
+    if (i + 50 < ids.length) await sleep(800);
+  }
+  return applied;
+}
+// 作品番号のない作品：タイトルで検索（5件ずつまとめて問い合わせ）
+async function cvSearchBatch(titles) {
+  const vars = {};
+  const decl = titles.map((_, i) => `$s${i}:String`).join(',');
+  const body = titles.map((t, i) => { vars['s' + i] = t; return `q${i}:Page(perPage:3){media(search:$s${i},type:ANIME,sort:SEARCH_MATCH){${CV_FIELDS}}}`; }).join(' ');
+  const data = await anilistData(`query(${decl}){${body}}`, vars);
+  return titles.map((_, i) => ((data['q' + i] || {}).media || []).map(cvCand).filter(c => c.cover));
+}
+async function cvSearchAll(titles, onProgress) {
+  const out = new Map();
+  let stopped = false;
+  for (let i = 0; i < titles.length && !stopped; i += 5) {
+    const chunk = titles.slice(i, i + 5);
+    let res = null;
+    try { res = await cvSearchBatch(chunk); }
+    catch (e) {
+      if (e.status === 429) { stopped = true; break; }
+      res = [];
+      for (const t of chunk) {   // まとめて失敗したときは1件ずつ
+        try { res.push((await cvSearchBatch([t]))[0]); }
+        catch (e2) { if (e2.status === 429) { stopped = true; break; } res.push([]); }
+        await sleep(700);
+      }
+      if (stopped) break;
+    }
+    chunk.forEach((t, j) => out.set(t, res[j] || []));
+    onProgress(Math.min(i + 5, titles.length), titles.length);
+    await sleep(900);   // AniListの回数制限（1分90回）に収める
+  }
+  return { out, stopped };
+}
+function cvRowHtml(g, gi) {
+  const c = g.cands[g.sel];
+  const exact = c && c.alts.some(x => foldText(x) === foldText(g.title));
+  const opts = g.cands.map((x, i) => `<option value="${i}"${i === g.sel ? ' selected' : ''}>${esc(x.title)}（${esc(String(x.year || '年不明'))}・${esc(x.format)}）</option>`).join('')
+    + `<option value="-1"${g.sel < 0 ? ' selected' : ''}>付けない</option>`;
+  return `<div class="cv-row" data-gi="${gi}">
+    <div class="cv-old">${esc(g.title)}</div>
+    <div class="cv-new">${c ? imgHtml(c.thumb || c.cover, 'thumb') : '<span class="thumb"></span>'}
+      <div class="cv-pick"><select data-cvsel>${opts}</select>${c && !exact ? '<small class="cv-warn">⚠ タイトルが一致しません。確認してください</small>' : ''}</div>
+    </div>
+  </div>`;
+}
+function updateCvCount() {
+  const n = cv.groups.filter(g => g.sel >= 0).length;
+  const b = $('#cvApply');
+  b.disabled = n === 0;
+  b.textContent = n ? `選択した${n}件を適用` : '適用';
+}
+async function openCovers() {
+  if (cv.running) return;
+  const miss = state.anime.filter(a => !a.cover);
+  const withId = miss.filter(a => a.aniId), noId = miss.filter(a => !a.aniId);
+  if (!miss.length) { toast('画像のない作品はありません'); return; }
+  cv.running = true; cv.groups = [];
+  $('#cvList').innerHTML = ''; $('#cvMissing').textContent = '';
+  updateCvCount();
+  openSheet('coverSheet');
+  const st = t => { $('#cvStatus').textContent = t; };
+  st('取得中…');
+  const notes = [];
+  let missing = [];
+  try {
+    if (withId.length) {
+      st(`作品番号のある${withId.length}件の画像を取得中…`);
+      const n = await cvPhaseA(withId);
+      notes.push(`作品番号のある作品に${n}件の画像を付けました。`);
+      render();
+    }
+    if (noId.length) {
+      const titles = [...new Set(noId.map(a => a.title))];
+      const { out, stopped } = await cvSearchAll(titles, (d, t) => st(`番号のない作品を検索中… ${d}/${t}`));
+      cv.groups = titles.filter(t => (out.get(t) || []).length).map(t => ({ title: t, cands: out.get(t), sel: 0 }));
+      missing = titles.filter(t => out.has(t) && !(out.get(t) || []).length);
+      notes.push(`番号のない作品は、候補を確認して「適用」を押してください。`);
+      if (stopped) notes.push('AniListの回数制限に達したため途中で止まりました。少し待ってから、もう一度「画像を取得」を押すと続きを取得します。');
+    }
+  } catch (e) {
+    notes.push('取得に失敗しました。通信状況を確認して、もう一度お試しください。');
+  } finally { cv.running = false; }
+  st(notes.join(' '));
+  $('#cvList').innerHTML = cv.groups.map(cvRowHtml).join('');
+  $('#cvMissing').textContent = missing.length ? `候補が見つからなかった作品（画像なしのままです）: ${missing.join('、')}` : '';
+  updateCvCount();
+}
+function applyCovers() {
+  let n = 0;
+  cv.groups.forEach(g => {
+    const c = g.cands[g.sel]; if (g.sel < 0 || !c) return;
+    state.anime.forEach(a => { if (!a.aniId && !a.cover && a.title === g.title) { a.cover = c.cover; a.aniId = c.id; n++; } });
+  });
+  save(); closeSheets(); render();
+  toast(`${n}件に画像を付けました`);
+}
+function bindCovers() {
+  $('#fetchCoversBtn').addEventListener('click', openCovers);
+  $('#cvList').addEventListener('change', e => {
+    const sel = e.target.closest('[data-cvsel]'); if (!sel) return;
+    const row = sel.closest('.cv-row');
+    const gi = +row.dataset.gi;
+    cv.groups[gi].sel = +sel.value;
+    row.outerHTML = cvRowHtml(cv.groups[gi], gi);
+    updateCvCount();
+  });
+  $('#cvApply').addEventListener('click', applyCovers);
 }
 
 /* ========== 時間割り登録シート ========== */
@@ -1078,6 +1218,7 @@ function init() {
 
   bindEvents();
   bindPicker();
+  bindCovers();
   render();
 
   setView('timetable'); // 起動時は常に時間割りを表示
